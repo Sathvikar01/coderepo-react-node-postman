@@ -165,11 +165,11 @@ export async function runCli(argv = [], io = {}) {
 	let timerFired = false;
 	let timeoutHandle = null;
 	if (parsed.options.timeoutMs) {
+		// Keep the timer referenced: it must fire even when nothing else is pending.
 		timeoutHandle = setTimeout(() => {
 			timerFired = true;
 			runtime.runners.cancel(profileId, started.runId).catch(() => null);
 		}, parsed.options.timeoutMs);
-		timeoutHandle.unref?.();
 	}
 
 	const detach = attachCancellation({ runtime, profileId, runId: started.runId, signal: io.abortSignal });

@@ -97,6 +97,8 @@ describe.skipIf(!ready)("example and mock persistence", () => {
 			headers: [{ key: "x-tenant", value: "acme" }],
 		});
 		expect(served.example._id).toEqual((await service.list(profileA))[0]._id);
+		// The panel counts rules from the list summary.
+		expect((await service.list(profileA))[0].match).toMatchObject({ query: [], headers: [] });
 	});
 
 	mtest("rejects a duplicate name through the unique index", async () => {

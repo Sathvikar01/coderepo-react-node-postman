@@ -58,6 +58,33 @@ export function matchTargetFromRequest({ request, environment }) {
 	}
 }
 
+// Query keys and header names may hold {{vars}}. Compile once with a unique marker
+// as each row value, then read back the resolved key that carries each marker.
+function resolvedRowKeys({ request, environment, queryRows, headerRows }) {
+	const marker = (kind, index) => `tracer-rule-${kind}-${index}`;
+	const raw = { query: queryRows.map((row) => String(row.key)), headers: headerRows.map((row) => String(row.key)) };
+	try {
+		const compiled = compileRequest({
+			request: {
+				...request,
+				query: queryRows.map((row, index) => ({ ...row, value: marker("q", index) })),
+				headers: headerRows.map((row, index) => ({ ...row, value: marker("h", index) })),
+			},
+			environment: environment ?? null,
+			authOverride: { mode: "none" },
+			secrets: new Map(),
+		});
+		const queryKeys = new Map([...new URL(compiled.url).searchParams.entries()].map(([key, value]) => [value, key]));
+		const headerKeys = new Map((compiled.headers ?? []).map((header) => [header.value, header.name]));
+		return {
+			query: raw.query.map((key, index) => queryKeys.get(marker("q", index)) ?? key),
+			headers: raw.headers.map((key, index) => headerKeys.get(marker("h", index)) ?? key),
+		};
+	} catch {
+		return raw;
+	}
+}
+
 export function matchRulesFromRequest({ request, environment, selectQueryIds, selectHeaderIds }) {
 	const target = matchTargetFromRequest({ request, environment });
 	const queryIndex = firstByKey(target.query, (row) => row.key);
@@ -68,18 +95,22 @@ export function matchRulesFromRequest({ request, environment, selectQueryIds, se
 		const allowed = new Set(ids);
 		return chosen.filter((row) => allowed.has(row.id));
 	};
+	const queryRows = select(request?.query, selectQueryIds);
+	const headerRows = select(request?.headers, selectHeaderIds);
+	const keys = resolvedRowKeys({ request, environment, queryRows, headerRows });
 	return {
 		method: target.method,
 		path: target.path,
-		query: select(request?.query, selectQueryIds).map((row) => ({
-			key: String(row.key),
-			value: queryIndex.get(String(row.key)) ?? String(row.value ?? ""),
+		query: queryRows.map((row, index) => ({
+			key: keys.query[index],
+			value: queryIndex.get(keys.query[index]) ?? String(row.value ?? ""),
 		})),
-		headers: select(request?.headers, selectHeaderIds)
-			.filter((row) => !SENSITIVE_MATCH_HEADERS.has(String(row.key).toLowerCase()))
-			.map((row) => ({
-				key: String(row.key),
-				value: headerIndex.get(String(row.key).toLowerCase()) ?? String(row.value ?? ""),
+		headers: headerRows
+			.map((row, index) => ({ row, key: keys.headers[index] }))
+			.filter(({ key }) => !SENSITIVE_MATCH_HEADERS.has(key.toLowerCase()))
+			.map(({ row, key }) => ({
+				key,
+				value: headerIndex.get(key.toLowerCase()) ?? String(row.value ?? ""),
 			})),
 	};
 }

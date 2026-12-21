@@ -55,20 +55,37 @@ function variableMap(collection, environment, secrets = new Map(), base = null) 
 	return map;
 }
 
-function interpolate(template, map, field, trace, missing) {
+function substitute(template, map, field, trace, missing) {
 	const value = String(template ?? "");
-	if (!value.includes("{{")) return value;
-	const output = value.replace(PLACEHOLDER, (match, name) => {
+	const result = { output: value, unresolved: false, secretValues: [] };
+	if (!value.includes("{{")) return result;
+	result.output = value.replace(PLACEHOLDER, (match, name) => {
 		const entry = map.get(name);
 		if (!entry) {
 			missing.add(name);
 			missing.fields.add(field);
+			result.unresolved = true;
 			return match;
 		}
 		trace.push({ field, variable: name, scope: entry.scope });
+		if (entry.scope.endsWith("-secret")) result.secretValues.push(entry.value);
 		return entry.value;
 	});
-	return output;
+	return result;
+}
+
+function interpolate(template, map, field, trace, missing) {
+	return substitute(template, map, field, trace, missing).output;
+}
+
+// Resolves a key or name template (header name, query key, form key, API-key
+// name). A secret that lands in a key is added to the redaction values. A key
+// with an unknown variable returns null: the caller skips the row, and the
+// VARIABLE_UNKNOWN error is raised with the other unknown variables.
+function interpolateKey(template, map, field, trace, missing, redactionValues) {
+	const result = substitute(template, map, field, trace, missing);
+	redactionValues.push(...result.secretValues);
+	return result.unresolved ? null : result.output;
 }
 
 function ensureHeaderSafety(name, value) {
@@ -88,14 +105,14 @@ function addHeader(headers, seen, name, value, { generated = false } = {}) {
 	headers.push({ name, value });
 }
 
-function mergeQuery(url, rows, missing, trace) {
+function mergeQuery(url, rows, missing, trace, redactionValues) {
 	const pairs = [];
 	url.searchParams.forEach((value, key) => pairs.push([key, value]));
 	for (const row of rows) {
 		if (!row.enabled) continue;
-		const name = String(row.key ?? "");
+		const name = interpolateKey(row.key, row._map, "query.key", trace, missing, redactionValues);
 		const value = interpolate(row.value, row._map, "query.value", trace, missing);
-		if (!name.trim()) continue;
+		if (name === null || !name.trim()) continue;
 		pairs.push([name, value]);
 	}
 	return pairs;
@@ -107,10 +124,12 @@ function encodeQuery(pairs) {
 	return search.toString();
 }
 
-function buildBody(body, map, missing, trace) {
+function buildBody(body, map, missing, trace, redactionValues) {
 	if (body.mode === "none") return { bytes: null, contentType: null };
 	if (body.mode === "json") {
 		const text = interpolate(body.text, map, "body.text", trace, missing);
+		// An empty or whitespace-only JSON editor sends no body, as in Postman.
+		if (!text.trim()) return { bytes: null, contentType: null };
 		return { bytes: Buffer.from(text, "utf8"), contentType: "application/json", jsonText: text };
 	}
 	if (body.mode === "text") {
@@ -120,9 +139,9 @@ function buildBody(body, map, missing, trace) {
 	const search = new URLSearchParams();
 	for (const row of body.rows) {
 		if (!row.enabled) continue;
-		const name = String(row.key ?? "");
+		const name = interpolateKey(row.key, map, "body.rows.key", trace, missing, redactionValues);
 		const value = interpolate(row.value, map, "body.rows.value", trace, missing);
-		if (!name.trim()) continue;
+		if (name === null || !name.trim()) continue;
 		search.append(name, value);
 	}
 	const text = search.toString();
@@ -173,18 +192,19 @@ export function compileRequest({ request, collection, environment, authOverride,
 		throw new AppError(400, "URL_INVALID", "Provide an absolute HTTP or HTTPS URL.");
 	}
 	const rows = forRow(request.query ?? []);
-	const pairs = mergeQuery(url, rows, missing, trace);
+	const pairs = mergeQuery(url, rows, missing, trace, redaction.values);
 	const headerRows = forRow(request.headers ?? []);
-	const body = buildBody(request.body, map, missing, trace);
+	const body = buildBody(request.body, map, missing, trace, redaction.values);
 	const { auth, source } = authOverride ? { auth: authOverride, source: "override" } : effectiveAuth(request, collection);
 	const resolvedAuth = auth ?? { mode: "none" };
 	const headers = [];
 	const headerNames = new Set();
 	for (const row of headerRows) {
 		if (!row.enabled) continue;
-		const name = String(row.key ?? "").trim();
+		const name = interpolateKey(row.key, map, "headers.key", trace, missing, redaction.values);
 		const value = interpolate(row.value, map, "headers.value", trace, missing);
-		addHeader(headers, headerNames, name, value);
+		if (name === null) continue;
+		addHeader(headers, headerNames, name.trim(), value);
 	}
 	if (body.contentType && !headerNames.has("content-type") && body.bytes)
 		addHeader(headers, headerNames, "Content-Type", body.contentType, { generated: true });
@@ -201,9 +221,12 @@ export function compileRequest({ request, collection, environment, authOverride,
 		redaction.headerNames.add("authorization");
 		redaction.values.push(encoded, `${username}:${password}`, encodeURIComponent(`${username}:${password}`), password);
 	} else if (resolvedAuth.mode === "apiKey") {
-		const key = resolvedAuth.key.trim();
+		const resolvedKey = interpolateKey(resolvedAuth.key, map, "auth.key", trace, missing, redaction.values);
+		const key = (resolvedKey ?? "").trim();
 		const value = interpolate(resolvedAuth.valueTemplate, map, "auth.valueTemplate", trace, missing);
-		if (resolvedAuth.in === "header") {
+		if (resolvedKey === null) {
+			// Unknown variable in the key name: VARIABLE_UNKNOWN is raised below.
+		} else if (resolvedAuth.in === "header") {
 			addHeader(headers, headerNames, key, value, { generated: true });
 			redaction.headerNames.add(key.toLowerCase());
 		} else {

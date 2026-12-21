@@ -142,7 +142,11 @@ function authTemplateFields(auth) {
 			["usernameTemplate", auth.usernameTemplate],
 			["passwordTemplate", auth.passwordTemplate],
 		];
-	if (auth.mode === "apiKey") return [["valueTemplate", auth.valueTemplate]];
+	if (auth.mode === "apiKey")
+		return [
+			["key", auth.key],
+			["valueTemplate", auth.valueTemplate],
+		];
 	return [];
 }
 
@@ -186,10 +190,12 @@ export function buildWorkspaceReferences(collection) {
 		scan(request.urlTemplate, "url", requestId, requestId, `${prefix}.urlTemplate`);
 		for (const row of Array.isArray(request.query) ? request.query : []) {
 			if (!row || row.enabled === false) continue;
+			scan(row.key, "query", requestId, requestId, `${prefix}.query.${row.key ?? "?"}`);
 			scan(row.value, "query", requestId, requestId, `${prefix}.query.${row.key ?? "?"}`);
 		}
 		for (const row of Array.isArray(request.headers) ? request.headers : []) {
 			if (!row || row.enabled === false) continue;
+			scan(row.key, "header", requestId, requestId, `${prefix}.headers.${row.key ?? "?"}`);
 			scan(row.value, "header", requestId, requestId, `${prefix}.headers.${row.key ?? "?"}`);
 		}
 		const body = request.body;
@@ -198,6 +204,7 @@ export function buildWorkspaceReferences(collection) {
 			if (body.mode === "urlencoded") {
 				for (const row of Array.isArray(body.rows) ? body.rows : []) {
 					if (!row || row.enabled === false) continue;
+					scan(row.key, "body", requestId, requestId, `${prefix}.body.rows.${row.key ?? "?"}`);
 					scan(row.value, "body", requestId, requestId, `${prefix}.body.rows.${row.key ?? "?"}`);
 				}
 			}

@@ -33,9 +33,19 @@ function authEvidence(compiled, request) {
 	};
 }
 
-function queryKeys(url) {
+// A key or header name can come from a variable, so a secret value can end up
+// in it. Names are lower-cased here, so the match is case-insensitive.
+function redactName(name, values = []) {
+	let output = String(name ?? "").toLowerCase();
+	for (const secret of values ?? []) {
+		if (secret && secret.length >= 3) output = output.split(String(secret).toLowerCase()).join("[REDACTED]");
+	}
+	return output;
+}
+
+function queryKeys(url, values) {
 	try {
-		return [...new URL(String(url ?? "")).searchParams.keys()].map((key) => key.toLowerCase());
+		return [...new URL(String(url ?? "")).searchParams.keys()].map((key) => redactName(key, values));
 	} catch {
 		return [];
 	}
@@ -61,8 +71,8 @@ function redactDisplayUrl(url, redaction = {}) {
 	return output;
 }
 
-function headerNames(headers) {
-	return (headers ?? []).map((header) => String(header?.name ?? "").trim().toLowerCase()).filter(Boolean);
+function headerNames(headers, values) {
+	return (headers ?? []).map((header) => redactName(String(header?.name ?? "").trim(), values)).filter(Boolean);
 }
 
 function headerContract(headers) {
@@ -183,8 +193,8 @@ export function buildExecutionReceipt(input) {
 			executedUrl,
 			authoredFingerprint,
 			compiledFingerprint,
-			headerNames: headerNames(compiledHeaders),
-			queryKeys: queryKeys(compiled?.url),
+			headerNames: headerNames(compiledHeaders, compiled?.redaction?.values),
+			queryKeys: queryKeys(compiled?.url, compiled?.redaction?.values),
 			body: requestBodyEvidence(compiled, request),
 			auth: authEvidence(compiled, request),
 			variableSources,

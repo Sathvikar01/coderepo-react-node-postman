@@ -89,48 +89,99 @@ describe("request compiler", () => {
 		expect(compiled.url).toBe("http://example.com/orders?status=paid&status=open&status=closed");
 	});
 
-	test("treats query, header, and form names as literals", () => {
-		const compiled = compileRequest({
-			request: baseRequest({
-				method: "POST",
-				urlTemplate: "http://example.com/orders",
-				query: [{ id: "q1", key: "{{field}}", value: "{{value}}", enabled: true }],
-				headers: [{ id: "h1", key: "X-Field", value: "{{value}}", enabled: true }],
-				body: { mode: "urlencoded", rows: [{ id: "b1", key: "{{field}}", value: "{{value}}", enabled: true }] },
-				auth: { mode: "none" },
-			}),
-			collection: null,
-			environment: {
-				name: "Test",
-				variables: [
-					{ id: "f", key: "field", kind: "plain", value: "real", enabled: true },
-					{ id: "v", key: "value", kind: "plain", value: "resolved", enabled: true },
-				],
-			},
-		});
-		expect(compiled.url).toContain("%7B%7Bfield%7D%7D=resolved");
-		expect(compiled.headers).toContainEqual({ name: "X-Field", value: "resolved" });
-		expect(compiled.body.toString("utf8")).toBe("%7B%7Bfield%7D%7D=resolved");
+	const keyEnvironment = {
+		name: "Test",
+		variables: [
+			{ id: "f", key: "field", kind: "plain", value: "real", enabled: true },
+			{ id: "v", key: "value", kind: "plain", value: "resolved", enabled: true },
+			{ id: "h", key: "h", kind: "plain", value: "X-Tenant", enabled: true },
+			{ id: "r", key: "reserved", kind: "plain", value: "Host", enabled: true },
+			{ id: "s", key: "secret_name", kind: "secretRef", alias: "name_alias", enabled: true },
+		],
+	};
+	const keyRequest = (overrides) =>
+		baseRequest({ method: "POST", urlTemplate: "http://example.com/orders", auth: { mode: "none" }, ...overrides });
+	const compileKeys = (overrides, secrets = new Map()) =>
+		compileRequest({ request: keyRequest(overrides), collection: null, environment: keyEnvironment, secrets });
+
+	test("resolves a header name from a variable", () => {
+		const compiled = compileKeys({ headers: [{ id: "h1", key: "{{h}}", value: "{{value}}", enabled: true }] });
+		expect(compiled.headers).toContainEqual({ name: "X-Tenant", value: "resolved" });
+		expect(compiled.trace).toContainEqual({ field: "headers.key", variable: "h", scope: "environment" });
+		const partial = compileKeys({ headers: [{ id: "h1", key: "X-{{field}}", value: "{{value}}", enabled: true }] });
+		expect(partial.headers).toContainEqual({ name: "X-real", value: "resolved" });
 	});
 
-	test("rejects placeholder-bearing header names instead of interpolating them", () => {
+	test("resolves a query key from a variable", () => {
+		const compiled = compileKeys({ query: [{ id: "q1", key: "{{field}}", value: "{{value}}", enabled: true }] });
+		expect(compiled.url).toBe("http://example.com/orders?real=resolved");
+	});
+
+	test("resolves a urlencoded form key from a variable", () => {
+		const compiled = compileKeys({
+			body: { mode: "urlencoded", rows: [{ id: "b1", key: "{{field}}", value: "{{value}}", enabled: true }] },
+		});
+		expect(compiled.body.toString("utf8")).toBe("real=resolved");
+	});
+
+	test("resolves the API-key name from a variable in a header and in the query", () => {
+		const header = compileKeys({ auth: { mode: "apiKey", key: "{{h}}", valueTemplate: "{{value}}", in: "header" } });
+		expect(header.headers).toContainEqual({ name: "X-Tenant", value: "resolved" });
+		expect(header.redaction.headerNames).toContain("x-tenant");
+		const query = compileKeys({ auth: { mode: "apiKey", key: "{{field}}", valueTemplate: "{{value}}", in: "query" } });
+		expect(query.url).toBe("http://example.com/orders?real=resolved");
+		expect(query.redaction.queryKeys).toContain("real");
 		expect(() =>
-			compileRequest({
-				request: baseRequest({
-					urlTemplate: "http://example.com/orders",
-					headers: [{ id: "h1", key: "X-{{field}}", value: "{{value}}", enabled: true }],
-					auth: { mode: "none" },
-				}),
-				collection: null,
-				environment: {
-					name: "Test",
-					variables: [
-						{ id: "f", key: "field", kind: "plain", value: "real", enabled: true },
-						{ id: "v", key: "value", kind: "plain", value: "resolved", enabled: true },
-					],
-				},
+			compileKeys({
+				query: [{ id: "q1", key: "real", value: "x", enabled: true }],
+				auth: { mode: "apiKey", key: "{{field}}", valueTemplate: "{{value}}", in: "query" },
 			}),
-		).toThrow(expect.objectContaining({ code: "HEADER_INVALID" }));
+		).toThrow(expect.objectContaining({ code: "AUTH_CONFLICT" }));
+	});
+
+	test("an unknown variable in a key fails like an unknown variable in a value", () => {
+		const cases = [
+			{ headers: [{ id: "h1", key: "{{nope}}", value: "x", enabled: true }] },
+			{ query: [{ id: "q1", key: "{{nope}}", value: "x", enabled: true }] },
+			{ body: { mode: "urlencoded", rows: [{ id: "b1", key: "{{nope}}", value: "x", enabled: true }] } },
+			{ auth: { mode: "apiKey", key: "{{nope}}", valueTemplate: "{{value}}", in: "header" } },
+		];
+		for (const overrides of cases) {
+			expect(() => compileKeys(overrides)).toThrow(
+				expect.objectContaining({ code: "VARIABLE_UNKNOWN", details: expect.objectContaining({ variables: ["nope"] }) }),
+			);
+		}
+		expect(() => compileKeys({ headers: [{ id: "h1", key: "X-Field", value: "{{nope}}", enabled: true }] })).toThrow(
+			expect.objectContaining({ code: "VARIABLE_UNKNOWN", details: expect.objectContaining({ variables: ["nope"] }) }),
+		);
+	});
+
+	test("a resolved reserved or invalid header name is still rejected", () => {
+		expect(() => compileKeys({ headers: [{ id: "h1", key: "{{reserved}}", value: "evil.test", enabled: true }] })).toThrow(
+			expect.objectContaining({ code: "HEADER_RESERVED" }),
+		);
+		expect(() =>
+			compileKeys({ auth: { mode: "apiKey", key: "{{reserved}}", valueTemplate: "{{value}}", in: "header" } }),
+		).toThrow(expect.objectContaining({ code: "HEADER_RESERVED" }));
+		expect(() =>
+			compileKeys({
+				headers: [{ id: "h1", key: "{{h}}", value: "one", enabled: true }],
+				auth: { mode: "apiKey", key: "x-tenant", valueTemplate: "{{value}}", in: "header" },
+			}),
+		).toThrow(expect.objectContaining({ code: "AUTH_CONFLICT" }));
+		expect(() => compileKeys({ headers: [{ id: "h1", key: "X {{field}}", value: "one", enabled: true }] })).toThrow(
+			expect.objectContaining({ code: "HEADER_INVALID" }),
+		);
+	});
+
+	test("a secret that lands in a key is redacted from the URL", () => {
+		const compiled = compileKeys(
+			{ query: [{ id: "q1", key: "{{secret_name}}", value: "{{value}}", enabled: true }] },
+			new Map([["secret_name", "hidden-key-name"]]),
+		);
+		expect(compiled.url).toContain("hidden-key-name=resolved");
+		expect(compiled.redaction.values).toContain("hidden-key-name");
+		expect(redactUrl(compiled.url, compiled.redaction)).not.toContain("hidden-key-name");
 	});
 
 	test("rejects transport-managed and duplicate headers", () => {
@@ -196,6 +247,30 @@ describe("request compiler", () => {
 				environment: { name: "Local", variables: [{ id: "f", key: "customer", kind: "plain", value: "Ada", enabled: true }] },
 			}),
 		).toThrow(expect.objectContaining({ code: "BODY_JSON_INVALID" }));
+	});
+
+	test("an empty or whitespace-only JSON body sends no body", () => {
+		for (const text of ["", "   ", " \n\t\r\n "]) {
+			const compiled = compileRequest({
+				request: baseRequest({ method: "POST", urlTemplate: "http://example.com/orders", auth: { mode: "none" }, body: { mode: "json", text } }),
+				collection: null,
+				environment: null,
+			});
+			expect(compiled.body).toBeNull();
+			expect(compiled.headers.some((header) => header.name.toLowerCase() === "content-type")).toBe(false);
+		}
+	});
+
+	test("non-empty invalid JSON is still rejected", () => {
+		for (const text of ["{", "  not json  ", "{'a': 1}"]) {
+			expect(() =>
+				compileRequest({
+					request: baseRequest({ method: "POST", urlTemplate: "http://example.com/orders", auth: { mode: "none" }, body: { mode: "json", text } }),
+					collection: null,
+					environment: null,
+				}),
+			).toThrow(expect.objectContaining({ code: "BODY_JSON_INVALID" }));
+		}
 	});
 
 	test("generates basic credentials and redacts them", () => {

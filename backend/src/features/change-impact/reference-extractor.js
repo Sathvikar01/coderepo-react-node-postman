@@ -222,12 +222,18 @@ export function collectRequestReferences(request) {
 	for (const key of url.keys) push("url", key);
 
 	for (const row of request?.query ?? []) {
+		const foundKey = extractPlaceholders(row?.key);
+		if (foundKey.malformed) malformed.push({ field: "query", rowId: row?.id ?? null });
+		for (const key of foundKey.keys) push("query", key, row?.id ?? null);
 		const found = extractPlaceholders(row?.value);
 		if (found.malformed) malformed.push({ field: "query", rowId: row?.id ?? null });
 		for (const key of found.keys) push("query", key, row?.id ?? null);
 	}
 
 	for (const row of request?.headers ?? []) {
+		const foundKey = extractPlaceholders(row?.key);
+		if (foundKey.malformed) malformed.push({ field: "headers", rowId: row?.id ?? null });
+		for (const key of foundKey.keys) push("headers", key, row?.id ?? null);
 		const found = extractPlaceholders(row?.value);
 		if (found.malformed) malformed.push({ field: "headers", rowId: row?.id ?? null });
 		for (const key of found.keys) push("headers", key, row?.id ?? null);
@@ -241,6 +247,9 @@ export function collectRequestReferences(request) {
 	}
 	if (body.mode === "urlencoded") {
 		for (const row of body.rows ?? []) {
+			const foundKey = extractPlaceholders(row?.key);
+			if (foundKey.malformed) malformed.push({ field: "body.rows", rowId: row?.id ?? null });
+			for (const key of foundKey.keys) push("body.rows", key, row?.id ?? null);
 			const found = extractPlaceholders(row?.value);
 			if (found.malformed) malformed.push({ field: "body.rows", rowId: row?.id ?? null });
 			for (const key of found.keys) push("body.rows", key, row?.id ?? null);
@@ -261,6 +270,9 @@ export function collectRequestReferences(request) {
 		}
 	}
 	if (auth.mode === "apiKey") {
+		const foundKey = extractPlaceholders(auth.key);
+		if (foundKey.malformed) malformed.push({ field: "auth.key" });
+		for (const key of foundKey.keys) push("auth.key", key);
 		const found = extractPlaceholders(auth.valueTemplate);
 		if (found.malformed) malformed.push({ field: "auth.valueTemplate" });
 		for (const key of found.keys) push("auth.valueTemplate", key);

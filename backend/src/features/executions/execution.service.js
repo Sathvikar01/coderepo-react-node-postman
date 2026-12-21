@@ -14,7 +14,7 @@ import { buildExecutionReceipt } from "../execution-intelligence/execution-recei
 import { operationRegistry } from "./active-registry.js";
 import { performRequest } from "./http-transport.js";
 import { captureBody } from "./response-capture.js";
-import { buildResponseResult, truncateBodyForHistory } from "./response-normalizer.js";
+import { buildResponseResult, redactText, truncateBodyForHistory } from "./response-normalizer.js";
 import { compileRequest, redactUrl } from "./request-compiler.js";
 import { createTargetPolicy } from "./target-policy.js";
 
@@ -572,7 +572,8 @@ export function createExecutionService({
 		const finishedAt = new Date();
 		const warnings = [
 			...(compiled.warnings ?? []),
-			...(localAccess
+			// The seeded demo target is a built-in exemption, not Local Runtime access.
+			...(localAccess && target.demo !== true
 				? [
 						{
 							code: "LOCAL_RUNTIME",
@@ -607,7 +608,7 @@ export function createExecutionService({
 			"snapshot.executedUrl": executedUrl,
 			...(localAccess ? { "snapshot.localAccess": true } : {}),
 			"snapshot.effectiveAuth": compiled.authSource === "override" ? null : sanitizeAuthForHistory(compiled.authTemplate),
-			"snapshot.requestHeaders": compiled.headers.map((header) => header.name),
+			"snapshot.requestHeaders": compiled.headers.map((header) => redactText(header.name, compiled.redaction.values)),
 			"snapshot.scriptResults": scriptResults,
 			compileTrace: compiled.trace,
 			warnings,
