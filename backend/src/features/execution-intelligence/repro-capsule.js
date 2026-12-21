@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AppError } from "../../shared/errors/app-error.js";
 import { LIMITS, utf8Bytes } from "../../shared/utils/limits.js";
+import { authTemplates, mapCredentials } from "../../shared/utils/request-model.js";
 import { requestDefinitionSchema } from "../../shared/utils/schemas.js";
 import { executionFailurePredicate } from "../scripts/assertions.js";
 
@@ -119,6 +120,12 @@ function sanitizeAuth(state, auth) {
 			in: value.in,
 		};
 	}
+	if (value.mode === "digest" || value.mode === "oauth2") {
+		const names = { usernameTemplate: "capsule_auth_username", passwordTemplate: "capsule_auth_password", clientSecretTemplate: "capsule_auth_client_secret" };
+		const sanitized = mapCredentials(value, (raw, field) => (!raw || raw.match(PLACEHOLDER) ? raw : addInput(state, names[field], `auth:${field}`, raw)));
+		for (const [, template] of authTemplates(sanitized)) registerExistingInputs(state, template);
+		return sanitized;
+	}
 	return { mode: "none" };
 }
 
@@ -143,7 +150,13 @@ function sanitizeJsonValue(state, value, path = "body") {
 
 function sanitizeBody(state, body) {
 	if (!body || body.mode === "none") return { mode: "none" };
-	if (body.mode === "urlencoded") return { mode: "urlencoded", rows: sanitizeRows(state, body.rows, "body") };
+	if (body.mode === "urlencoded" || body.mode === "formdata") return { mode: body.mode, rows: sanitizeRows(state, body.rows, "body") };
+	if (body.mode === "binary") return { mode: "binary", file: body.file ?? null };
+	if (body.mode === "graphql") {
+		registerExistingInputs(state, body.query);
+		const variables = String(body.variables ?? "").trim() ? sanitizeBody(state, { mode: "json", text: body.variables }).text : "";
+		return { mode: "graphql", query: scrubKnown(body.query, state.secrets), variables, operationName: body.operationName ?? "" };
+	}
 	if (body.mode === "json") {
 		try {
 			return { mode: "json", text: JSON.stringify(sanitizeJsonValue(state, JSON.parse(body.text ?? ""))) };
@@ -164,6 +177,7 @@ export function sanitizeCapsuleRequest(request) {
 	const state = { inputs: new Map(), secrets: new Set() };
 	const auth = sanitizeAuth(state, request?.auth);
 	const query = sanitizeRows(state, request?.query, "query");
+	const pathVariables = request?.pathVariables ? sanitizeRows(state, request.pathVariables, "path") : undefined;
 	const headers = sanitizeRows(state, request?.headers, "header");
 	const urlTemplate = sanitizeUrl(state, request?.urlTemplate);
 	const body = sanitizeBody(state, request?.body);
@@ -175,6 +189,7 @@ export function sanitizeCapsuleRequest(request) {
 		...request,
 		urlTemplate,
 		query,
+		...(pathVariables ? { pathVariables } : {}),
 		headers,
 		body,
 		auth,

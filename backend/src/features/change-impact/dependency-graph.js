@@ -1,3 +1,4 @@
+import { authTemplates } from "../../shared/utils/request-model.js";
 import { collectRequestReferences, extractPlaceholders, scanScript } from "./reference-extractor.js";
 import {
 	assertionNode,
@@ -79,13 +80,9 @@ function variableTargets(key, collection, environments, selectedEnvironmentId, a
 }
 
 function authReferenceTargets(auth) {
-	const fields = [];
-	if (auth?.mode === "bearer") fields.push("tokenTemplate");
-	if (auth?.mode === "basic") fields.push("usernameTemplate", "passwordTemplate");
-	if (auth?.mode === "apiKey") fields.push("valueTemplate");
 	const collected = [];
-	for (const field of fields) {
-		for (const key of extractPlaceholders(auth[field]).keys) collected.push({ field, key });
+	for (const [field, value] of authTemplates(auth)) {
+		for (const key of extractPlaceholders(value).keys) collected.push({ field, key });
 	}
 	return collected;
 }

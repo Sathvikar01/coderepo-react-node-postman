@@ -2,33 +2,34 @@ import { z } from "zod";
 import { authSchema, requestDefinitionSchema } from "../../shared/utils/schemas.js";
 import { executionService } from "./execution.service.js";
 
-const concreteAuth = z.discriminatedUnion(
+export const concreteAuth = z.discriminatedUnion(
 	"mode",
 	authSchema.options.filter((option) => option.shape.mode._def.values[0] !== "inherit"),
 );
+export const contextSchema = z
+	.object({
+		collectionId: z
+			.string()
+			.regex(/^[a-f\d]{24}$/i)
+			.optional(),
+		requestId: z.uuid().optional(),
+		collectionRevision: z.number().int().min(1).optional(),
+		replayHistoryId: z.uuid().optional(),
+		environmentId: z
+			.string()
+			.regex(/^[a-f\d]{24}$/i)
+			.optional(),
+		environmentRevision: z.number().int().min(1).optional(),
+	})
+	.strict()
+	.default({});
 const sendSchema = z
 	.object({
 		executionId: z.uuid("Provide a valid execution identifier."),
 		tabId: z.string().min(1).max(64),
 		draftVersion: z.number().int().min(0),
 		request: requestDefinitionSchema,
-		context: z
-			.object({
-				collectionId: z
-					.string()
-					.regex(/^[a-f\d]{24}$/i)
-					.optional(),
-				requestId: z.uuid().optional(),
-				collectionRevision: z.number().int().min(1).optional(),
-				replayHistoryId: z.uuid().optional(),
-				environmentId: z
-					.string()
-					.regex(/^[a-f\d]{24}$/i)
-					.optional(),
-				environmentRevision: z.number().int().min(1).optional(),
-			})
-			.strict()
-			.default({}),
+		context: contextSchema,
 		authOverride: concreteAuth.optional(),
 	})
 	.strict();
@@ -36,7 +37,7 @@ const sendSchema = z
 export async function sendExecution(request, response, next) {
 	try {
 		const input = sendSchema.parse(request.body);
-		response.json({ data: await executionService.send(request.profileId, input, { workspaceId: request.workspaceId ?? null }) });
+		response.json({ data: await executionService.send(request.profileId, input, { workspaceId: request.workspaceId ?? null, interactive: true }) });
 	} catch (error) {
 		next(error);
 	}

@@ -1,3 +1,4 @@
+import { authTemplates } from "../../shared/utils/request-model.js";
 import { fingerprintOf } from "../history/fingerprint.js";
 
 export const EXECUTION_RECEIPT_KIND = "tracer.execution-receipt";
@@ -22,10 +23,10 @@ function references(value) {
 
 function authEvidence(compiled, request) {
 	const auth = compiled?.authTemplate ?? request?.auth ?? { mode: "none" };
-	const values = [];
-	if (auth.mode === "bearer") values.push(auth.tokenTemplate);
-	if (auth.mode === "basic") values.push(auth.usernameTemplate, auth.passwordTemplate);
-	if (auth.mode === "apiKey") values.push(auth.valueTemplate);
+	// The key name of an API key is not a credential, so it is not evidence of one.
+	const values = authTemplates(auth)
+		.filter(([field]) => field !== "key")
+		.map(([, value]) => value);
 	return {
 		mode: compiled?.authMode ?? auth.mode ?? "none",
 		source: compiled?.authSource ?? (auth.mode === "inherit" ? "collection" : "request"),

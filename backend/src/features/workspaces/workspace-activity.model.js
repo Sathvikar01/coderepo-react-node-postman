@@ -17,6 +17,7 @@ export const WORKSPACE_ACTIVITY_ACTIONS = [
 	"environment.updated",
 	"environment.deleted",
 	"environment.restored",
+	"globals.updated",
 ];
 
 const workspaceActivitySchema = new mongoose.Schema(

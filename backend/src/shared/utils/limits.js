@@ -8,6 +8,12 @@ export const LIMITS = {
 	queryBytes: 4 * 1024,
 	requestHeaderBytes: 16 * 1024,
 	requestBodyBytes: 64 * 1024,
+	// Uploaded files. A form-data or binary body may hold more than a typed body.
+	fileBytes: 5 * 1024 * 1024,
+	fileName: 255,
+	uploadBodyBytes: 10 * 1024 * 1024,
+	filesPerWorkspaceBytes: 100 * 1024 * 1024,
+	filesPerWorkspace: 200,
 	requestJsonBytes: 128 * 1024,
 	variablesPerScope: 100,
 	variableValueBytes: 8 * 1024,
@@ -44,6 +50,8 @@ export const LIMITS = {
 	// typed TOO_LARGE refusal with its byte accounting.
 	jsonBodyProofArtifact: 3 * 1024 * 1024,
 	jsonBodyEnvironment: 256 * 1024,
+	// A run can hold a data file of 256 KiB, and JSON escapes make it larger.
+	jsonBodyRun: 768 * 1024,
 	jsonBodyDefault: 100 * 1024,
 	responseHeaderBytes: 32 * 1024,
 	responseHeaderPairs: 200,

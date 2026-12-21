@@ -43,7 +43,7 @@ function displayRow(row) {
 	return {
 		id: row.id,
 		key: row.key,
-		value: isSecretField(row.key, row.value) ? REDACTED : row.value,
+		value: row.type === "file" ? (row.file?.name ?? "") : isSecretField(row.key, row.value) ? REDACTED : row.value,
 		enabled: row.enabled !== false,
 	};
 }
@@ -56,7 +56,9 @@ function rowEqual(left, right) {
 	return (
 		left?.key === right?.key &&
 		left?.value === right?.value &&
-		(left?.enabled !== false) === (right?.enabled !== false)
+		(left?.enabled !== false) === (right?.enabled !== false) &&
+		(left?.type ?? "text") === (right?.type ?? "text") &&
+		(left?.file?.sha256 ?? null) === (right?.file?.sha256 ?? null)
 	);
 }
 
@@ -237,6 +239,16 @@ function jsonDeltas(baseRequest, candidateRequest) {
 /* Body mode + scalar deltas                                                   */
 /* -------------------------------------------------------------------------- */
 
+function graphqlHasSecret(body) {
+	if (body.mode !== "graphql" || !String(body.variables ?? "").trim()) return false;
+	try {
+		return subtreeHasSecret(JSON.parse(body.variables), "variables");
+	} catch {
+		// Unreadable variables cannot be checked, so they are treated as secret.
+		return true;
+	}
+}
+
 function bodyDeltas(baseRequest, candidateRequest) {
 	const baseBody = baseRequest?.body ?? { mode: "none" };
 	const candidateBody = candidateRequest?.body ?? { mode: "none" };
@@ -257,14 +269,35 @@ function bodyDeltas(baseRequest, candidateRequest) {
 
 	if (baseBody.mode === "json") return jsonDeltas(baseRequest, candidateRequest);
 
-	if (baseBody.mode === "urlencoded")
+	if (baseBody.mode === "urlencoded" || baseBody.mode === "formdata")
 		return rowDeltas({
 			listPath: ["body", "rows"],
-			kind: "body.urlencoded",
-			pathPrefix: "request.body.urlencoded",
+			kind: `body.${baseBody.mode}`,
+			pathPrefix: `request.body.${baseBody.mode}`,
 			baseRows: baseBody.rows ?? [],
 			candidateRows: candidateBody.rows ?? [],
 		});
+
+	if (baseBody.mode === "graphql" || baseBody.mode === "binary") {
+		if (canonicalEqual(baseBody, candidateBody)) return [];
+		// The whole body is one value here, so it is replaced as a unit.
+		const replayable = !isSecretValue(baseBody.query) && !isSecretValue(candidateBody.query) && !graphqlHasSecret(baseBody) && !graphqlHasSecret(candidateBody);
+		const shown = (body) => (body.mode === "binary" ? { file: body.file?.name ?? null } : replayable ? { query: body.query, variables: body.variables } : REDACTED);
+		return [
+			makeDelta({
+				id: `body.${baseBody.mode}`,
+				path: `request.body.${baseBody.mode}`,
+				kind: `body.${baseBody.mode}`,
+				replayable,
+				reason: replayable ? null : "sensitive_value_not_reconstructable",
+				op: replayable ? { type: "set", path: ["body"] } : null,
+				before: replayable ? baseBody : REDACTED,
+				after: replayable ? candidateBody : REDACTED,
+				displayBefore: shown(baseBody),
+				displayAfter: shown(candidateBody),
+			}),
+		];
+	}
 
 	if (baseBody.mode === "text") {
 		if ((baseBody.text ?? "") === (candidateBody.text ?? "")) return [];
@@ -438,6 +471,13 @@ export function computeCounterfactualDeltas({ baseRequest, candidateRequest, bas
 			pathPrefix: "request.query",
 			baseRows: baseRequest.query ?? [],
 			candidateRows: candidateRequest.query ?? [],
+		}),
+		...rowDeltas({
+			listPath: ["pathVariables"],
+			kind: "path",
+			pathPrefix: "request.pathVariables",
+			baseRows: baseRequest.pathVariables ?? [],
+			candidateRows: candidateRequest.pathVariables ?? [],
 		}),
 	);
 	deltas.push(

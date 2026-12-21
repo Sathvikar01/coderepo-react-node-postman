@@ -126,20 +126,30 @@ export const VERIFICATION_BASIS_LABEL = Object.freeze({
 // Variable scope precedence, lowest to highest — the exact order the request
 // compiler applies. The projection labels scopes but never re-orders them.
 export const VARIABLE_SCOPE_ORDER = Object.freeze([
+	"global",
+	"global-secret",
+	"global-session",
 	"initial",
 	"collection",
 	"collection-secret",
+	"collection-session",
 	"environment",
 	"environment-secret",
+	"environment-session",
 	"script",
 ]);
 
 export const VARIABLE_SCOPE_LABEL = Object.freeze({
+	global: "Global variable",
+	"global-secret": "Global secret reference",
+	"global-session": "Global session value",
 	initial: "Initial / run input",
 	collection: "Collection variable",
 	"collection-secret": "Collection secret reference",
+	"collection-session": "Collection session value",
 	environment: "Environment variable",
 	"environment-secret": "Environment secret reference",
+	"environment-session": "Environment session value",
 	script: "Script variable",
 });
 

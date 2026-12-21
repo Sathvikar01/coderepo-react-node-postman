@@ -1,4 +1,5 @@
 import { AppError } from "../../shared/errors/app-error.js";
+import { authTemplates, bodyTemplates } from "../../shared/utils/request-model.js";
 
 // Phase 40A — environment-state adapter and canonical effective-state builder.
 //
@@ -134,22 +135,6 @@ function collectionVariables(collection) {
 	return output;
 }
 
-function authTemplateFields(auth) {
-	if (!auth || typeof auth !== "object") return [];
-	if (auth.mode === "bearer") return [["tokenTemplate", auth.tokenTemplate]];
-	if (auth.mode === "basic")
-		return [
-			["usernameTemplate", auth.usernameTemplate],
-			["passwordTemplate", auth.passwordTemplate],
-		];
-	if (auth.mode === "apiKey")
-		return [
-			["key", auth.key],
-			["valueTemplate", auth.valueTemplate],
-		];
-	return [];
-}
-
 // Indexes every variable reference in the shared workspace. The `referenceId`
 // is the deterministic identity a drift entry can point at: a request id, a
 // collection variable id, or `collection.auth`.
@@ -171,7 +156,7 @@ export function buildWorkspaceReferences(collection) {
 		scan(variable.value, "variable", variable.id, null, `collection.variables.${variable.key}.value`);
 	}
 
-	const collectionAuthFields = authTemplateFields(collection.auth);
+	const collectionAuthFields = authTemplates(collection.auth);
 	for (const [field, template] of collectionAuthFields) {
 		scan(template, "auth", "collection.auth", null, `collection.auth.${field}`);
 	}
@@ -198,18 +183,15 @@ export function buildWorkspaceReferences(collection) {
 			scan(row.key, "header", requestId, requestId, `${prefix}.headers.${row.key ?? "?"}`);
 			scan(row.value, "header", requestId, requestId, `${prefix}.headers.${row.key ?? "?"}`);
 		}
-		const body = request.body;
-		if (body && typeof body === "object") {
-			if (body.mode === "json" || body.mode === "text") scan(body.text, "body", requestId, requestId, `${prefix}.body.text`);
-			if (body.mode === "urlencoded") {
-				for (const row of Array.isArray(body.rows) ? body.rows : []) {
-					if (!row || row.enabled === false) continue;
-					scan(row.key, "body", requestId, requestId, `${prefix}.body.rows.${row.key ?? "?"}`);
-					scan(row.value, "body", requestId, requestId, `${prefix}.body.rows.${row.key ?? "?"}`);
-				}
-			}
+		for (const row of Array.isArray(request.pathVariables) ? request.pathVariables : []) {
+			if (!row || row.enabled === false) continue;
+			scan(row.value, "url", requestId, requestId, `${prefix}.pathVariables.${row.key ?? "?"}`);
 		}
-		for (const [field, template] of authTemplateFields(request.auth)) {
+		for (const { field, value, row } of bodyTemplates(request.body)) {
+			if (row?.enabled === false) continue;
+			scan(value, "body", requestId, requestId, row ? `${prefix}.body.rows.${row.key ?? "?"}` : `${prefix}.${field}`);
+		}
+		for (const [field, template] of authTemplates(request.auth)) {
 			scan(template, "auth", requestId, requestId, `${prefix}.auth.${field}`);
 		}
 		const scripts = request.scripts;

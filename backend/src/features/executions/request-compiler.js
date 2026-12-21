@@ -1,6 +1,7 @@
 import { AppError } from "../../shared/errors/app-error.js";
 import { LIMITS, utf8Bytes } from "../../shared/utils/limits.js";
-import { METHODS } from "../../shared/utils/schemas.js";
+import { METHOD_MESSAGE, authTemplates, fillPathVariables, isRequestMethod } from "../../shared/utils/request-model.js";
+import { encodeMultipart, safeContentType } from "./multipart.js";
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 export const MANAGED_TRANSPORT_HEADERS = new Set([
@@ -17,40 +18,40 @@ export const MANAGED_TRANSPORT_HEADERS = new Set([
 ]);
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
-function secretReferenceKeySet(collection, environment) {
-	const keys = new Set();
-	for (const variable of [...(collection?.variables ?? []), ...(environment?.variables ?? [])]) {
-		if (variable.kind === "secretRef") keys.add(variable.key);
-	}
-	return keys;
-}
+const variablesOf = (scope) => scope?.variables ?? [];
 
-// Variable scope precedence, lowest to highest: initial (run inputs) -> collection
-// -> environment -> variable overlay (run-scope writes, then request/script writes).
-// Initial values never shadow a declared secret reference, so a run input cannot
-// quietly substitute a secret slot.
-function variableMap(collection, environment, secrets = new Map(), base = null) {
+// Variable scope precedence, lowest to highest: globals -> initial (run inputs) ->
+// collection -> environment -> variable overlay (run-scope writes, then
+// request/script writes). Initial values never shadow a declared secret reference,
+// so a run input cannot quietly substitute a secret slot.
+function variableMap({ globals, collection, environment, secrets = new Map(), base = null, overlay = null }) {
 	const map = new Map();
+	const addScope = (scope, name) => {
+		for (const variable of variablesOf(scope)) {
+			if (variable.enabled === false) continue;
+			if (variable.kind === "plain") map.set(variable.key, { value: variable.value ?? "", scope: variable.session ? `${name}-session` : name });
+			else if (variable.kind === "secretRef" && secrets.has(variable.key))
+				map.set(variable.key, { value: secrets.get(variable.key), scope: `${name}-secret` });
+		}
+	};
+	addScope(globals, "global");
 	if (base && base.size > 0) {
-		const reserved = secretReferenceKeySet(collection, environment);
+		const reserved = new Set(
+			[globals, collection, environment]
+				.flatMap(variablesOf)
+				.filter((variable) => variable.kind === "secretRef")
+				.map((variable) => variable.key),
+		);
 		for (const [key, value] of base) {
 			if (value === null || reserved.has(key)) continue;
 			map.set(key, { value: String(value), scope: "initial" });
 		}
 	}
-	for (const variable of collection?.variables ?? []) {
-		if (variable.enabled !== false) {
-			if (variable.kind === "plain") map.set(variable.key, { value: variable.value ?? "", scope: "collection" });
-			else if (variable.kind === "secretRef" && secrets.has(variable.key))
-				map.set(variable.key, { value: secrets.get(variable.key), scope: "collection-secret" });
-		}
-	}
-	for (const variable of environment?.variables ?? []) {
-		if (variable.enabled !== false) {
-			if (variable.kind === "plain") map.set(variable.key, { value: variable.value ?? "", scope: "environment" });
-			else if (variable.kind === "secretRef" && secrets.has(variable.key))
-				map.set(variable.key, { value: secrets.get(variable.key), scope: "environment-secret" });
-		}
+	addScope(collection, "collection");
+	addScope(environment, "environment");
+	for (const [key, value] of overlay ?? []) {
+		if (value === null) map.delete(key);
+		else map.set(key, { value: String(value), scope: "script" });
 	}
 	return map;
 }
@@ -124,8 +125,64 @@ function encodeQuery(pairs) {
 	return search.toString();
 }
 
-function buildBody(body, map, missing, trace, redactionValues) {
-	if (body.mode === "none") return { bytes: null, contentType: null };
+// `files` maps a file identifier to its stored bytes. It is null when a request is
+// only analysed (mock rules, change safety): those callers never send the body.
+function fileBytes(reference, files, label) {
+	if (files === null) return Buffer.alloc(0);
+	if (!reference) throw new AppError(400, "FILE_MISSING", `Choose a file for ${label}.`);
+	const stored = files.get(reference.fileId);
+	if (!stored)
+		throw new AppError(400, "FILE_UNAVAILABLE", `The file "${reference.name}" is not stored in this workspace. Choose it again.`, {
+			file: reference.name,
+		});
+	return stored.data;
+}
+
+function buildGraphql(body, map, missing, trace) {
+	const query = interpolate(body.query, map, "body.query", trace, missing);
+	const variablesText = interpolate(body.variables, map, "body.variables", trace, missing);
+	const payload = { query };
+	if (missing.size === 0) {
+		if (!query.trim()) throw new AppError(400, "GRAPHQL_QUERY_EMPTY", "Write a GraphQL query before you send the request.");
+		if (variablesText.trim()) {
+			let variables;
+			try {
+				variables = JSON.parse(variablesText);
+			} catch {
+				throw new AppError(400, "GRAPHQL_VARIABLES_INVALID", "The GraphQL variables are not valid JSON after variable interpolation.");
+			}
+			if (variables === null || typeof variables !== "object" || Array.isArray(variables))
+				throw new AppError(400, "GRAPHQL_VARIABLES_INVALID", "The GraphQL variables must be a JSON object.");
+			payload.variables = variables;
+		}
+	}
+	if (body.operationName?.trim()) payload.operationName = body.operationName.trim();
+	return { bytes: Buffer.from(JSON.stringify(payload), "utf8"), contentType: "application/json" };
+}
+
+function buildFormData(body, map, missing, trace, redactionValues, files) {
+	const parts = [];
+	for (const row of body.rows ?? []) {
+		if (!row.enabled) continue;
+		const name = interpolateKey(row.key, map, "body.rows.key", trace, missing, redactionValues);
+		if (row.type === "file") {
+			if (name === null || !name.trim()) continue;
+			parts.push({ name, filename: row.file?.name ?? "file", contentType: row.file?.contentType, data: fileBytes(row.file, files, `"${name}"`) });
+			continue;
+		}
+		const value = interpolate(row.value, map, "body.rows.value", trace, missing);
+		if (name === null || !name.trim()) continue;
+		parts.push({ name, data: Buffer.from(value, "utf8") });
+	}
+	return encodeMultipart(parts);
+}
+
+function buildBody(body, map, missing, trace, redactionValues, files) {
+	if (!body || body.mode === "none") return { bytes: null, contentType: null };
+	if (body.mode === "formdata") return { ...buildFormData(body, map, missing, trace, redactionValues, files), limit: LIMITS.uploadBodyBytes };
+	if (body.mode === "binary")
+		return { bytes: fileBytes(body.file, files, "the binary body"), contentType: safeContentType(body.file?.contentType), limit: LIMITS.uploadBodyBytes };
+	if (body.mode === "graphql") return buildGraphql(body, map, missing, trace);
 	if (body.mode === "json") {
 		const text = interpolate(body.text, map, "body.text", trace, missing);
 		// An empty or whitespace-only JSON editor sends no body, as in Postman.
@@ -163,48 +220,98 @@ function effectiveAuth(request, collection) {
 	return { auth: request.auth ?? { mode: "none" }, source: "request" };
 }
 
-export function compileRequest({ request, collection, environment, authOverride, secrets = new Map(), variableOverlay = null, variableBase = null }) {
-	const map = variableMap(collection, environment, secrets, variableBase);
-	if (variableOverlay) {
-		for (const [key, value] of variableOverlay) {
-			if (value === null) map.delete(key);
-			else map.set(key, { value: String(value), scope: "script" });
-		}
-	}
+function unknownVariables(missing) {
+	return new AppError(400, "VARIABLE_UNKNOWN", `Unknown variable${missing.size > 1 ? "s" : ""}: ${[...missing].join(", ")}.`, {
+		variables: [...missing],
+		fields: [...missing.fields],
+	});
+}
+
+// Path variables are inserted before the address is parsed, and encoded, so a value
+// cannot change the host, add a segment or start a query.
+function resolveAddress(request, map, trace, missing, redactionValues) {
+	return fillPathVariables(request.urlTemplate, request.pathVariables, {
+		text: (part) => interpolate(part, map, "url", trace, missing),
+		segment: (row) => {
+			const result = substitute(row.value, map, "url", trace, missing);
+			if (result.unresolved) return "unresolved";
+			const value = result.output;
+			if (!value.trim())
+				throw new AppError(400, "PATH_VARIABLE_EMPTY", `Set a value for the path variable "${row.key}".`, { variable: row.key });
+			if (/[/\\]/.test(value) || value === "." || value === "..")
+				throw new AppError(400, "PATH_VARIABLE_INVALID", `The path variable "${row.key}" must be one path segment, without slashes.`, {
+					variable: row.key,
+				});
+			redactionValues.push(...result.secretValues);
+			return encodeURIComponent(value);
+		},
+	});
+}
+
+/** The authentication that a send uses: the send-only override, the request or its collection. */
+export function resolveAuth({ request, collection, authOverride }) {
+	const { auth, source } = authOverride ? { auth: authOverride, source: "override" } : effectiveAuth(request, collection);
+	return { auth: auth ?? { mode: "none" }, source };
+}
+
+/** Resolves every variable in an auth definition, for flows that run before the request is compiled. */
+export function resolveAuthTemplates({ auth, globals, collection, environment, secrets, variableOverlay = null, variableBase = null }) {
+	const map = variableMap({ globals, collection, environment, secrets, base: variableBase, overlay: variableOverlay });
+	const missing = Object.assign(new Set(), { fields: new Set() });
+	const resolved = { ...auth };
+	for (const [field, value] of authTemplates(auth)) resolved[field] = interpolate(value, map, `auth.${field}`, [], missing);
+	if (missing.size > 0) throw unknownVariables(missing);
+	return resolved;
+}
+
+export function compileRequest({
+	request,
+	globals = null,
+	collection,
+	environment,
+	authOverride,
+	secrets = new Map(),
+	variableOverlay = null,
+	variableBase = null,
+	files = null,
+	accessToken = null,
+}) {
+	const map = variableMap({ globals, collection, environment, secrets, base: variableBase, overlay: variableOverlay });
 	const method = String(request?.method ?? "").toUpperCase();
-	if (!METHODS.includes(method)) throw new AppError(400, "METHOD_INVALID", "Choose a supported HTTP method.");
+	if (!isRequestMethod(method)) throw new AppError(400, "METHOD_INVALID", METHOD_MESSAGE);
 	const missing = Object.assign(new Set(), { fields: new Set() });
 	const trace = [];
 	const warnings = [];
 	const redaction = { values: [], headerNames: new Set(), queryKeys: new Set() };
 
 	const forRow = (rows) => rows.map((row) => ({ ...row, _map: map }));
-	const urlTemplate = interpolate(request.urlTemplate, map, "url", trace, missing);
+	const urlTemplate = resolveAddress(request, map, trace, missing, redaction.values);
 	let url;
 	try {
 		url = new URL(urlTemplate);
 	} catch {
-		if (missing.size > 0)
-			throw new AppError(400, "VARIABLE_UNKNOWN", `Unknown variable${missing.size > 1 ? "s" : ""}: ${[...missing].join(", ")}.`, {
-				variables: [...missing],
-				fields: [...missing.fields],
-			});
+		if (missing.size > 0) throw unknownVariables(missing);
 		throw new AppError(400, "URL_INVALID", "Provide an absolute HTTP or HTTPS URL.");
 	}
 	const rows = forRow(request.query ?? []);
 	const pairs = mergeQuery(url, rows, missing, trace, redaction.values);
 	const headerRows = forRow(request.headers ?? []);
-	const body = buildBody(request.body, map, missing, trace, redaction.values);
-	const { auth, source } = authOverride ? { auth: authOverride, source: "override" } : effectiveAuth(request, collection);
-	const resolvedAuth = auth ?? { mode: "none" };
+	const body = buildBody(request.body, map, missing, trace, redaction.values, files);
+	const { auth: resolvedAuth, source } = resolveAuth({ request, collection, authOverride });
 	const headers = [];
 	const headerNames = new Set();
+	let digest = null;
 	for (const row of headerRows) {
 		if (!row.enabled) continue;
 		const name = interpolateKey(row.key, map, "headers.key", trace, missing, redaction.values);
 		const value = interpolate(row.value, map, "headers.value", trace, missing);
 		if (name === null) continue;
 		addHeader(headers, headerNames, name.trim(), value);
+	}
+	if (request.body?.mode === "formdata") {
+		// A form-data Content-Type is useless without the boundary, so a typed one gets it.
+		const typed = headers.find((header) => header.name.toLowerCase() === "content-type");
+		if (typed && /^multipart\/form-data\s*(?:;|$)/i.test(typed.value)) typed.value = body.contentType;
 	}
 	if (body.contentType && !headerNames.has("content-type") && body.bytes)
 		addHeader(headers, headerNames, "Content-Type", body.contentType, { generated: true });
@@ -236,14 +343,27 @@ export function compileRequest({ request, collection, environment, authOverride,
 			redaction.queryKeys.add(key.toLowerCase());
 		}
 		redaction.values.push(value);
+	} else if (resolvedAuth.mode === "digest") {
+		// The Authorization value needs the server's challenge, so it is made after the
+		// first response. An explicit header would conflict with it.
+		if (headerNames.has("authorization")) throw new AppError(400, "AUTH_CONFLICT", 'The header "Authorization" is defined more than once.');
+		const username = interpolate(resolvedAuth.usernameTemplate, map, "auth.usernameTemplate", trace, missing);
+		const password = interpolate(resolvedAuth.passwordTemplate, map, "auth.passwordTemplate", trace, missing);
+		digest = { username, password };
+		redaction.headerNames.add("authorization");
+		redaction.values.push(password);
+	} else if (resolvedAuth.mode === "oauth2") {
+		for (const [field, value] of authTemplates(resolvedAuth)) interpolate(value, map, `auth.${field}`, trace, missing);
+		if (accessToken) {
+			addHeader(headers, headerNames, "Authorization", `Bearer ${accessToken}`, { generated: true });
+			redaction.values.push(accessToken);
+		} else if (headerNames.has("authorization")) {
+			throw new AppError(400, "AUTH_CONFLICT", 'The header "Authorization" is defined more than once.');
+		}
+		redaction.headerNames.add("authorization");
 	}
 
-	if (missing.size > 0) {
-		throw new AppError(400, "VARIABLE_UNKNOWN", `Unknown variable${missing.size > 1 ? "s" : ""}: ${[...missing].join(", ")}.`, {
-			variables: [...missing],
-			fields: [...missing.fields],
-		});
-	}
+	if (missing.size > 0) throw unknownVariables(missing);
 
 	const query = encodeQuery(pairs);
 	url.search = query ? `?${query}` : "";
@@ -277,9 +397,10 @@ export function compileRequest({ request, collection, environment, authOverride,
 			unit: "bytes",
 			scope: "request-headers",
 		});
-	if (body.bytes && body.bytes.length > LIMITS.requestBodyBytes)
-		throw new AppError(413, "BODY_TOO_LARGE", "The request body exceeds 64 KiB.", {
-			limit: LIMITS.requestBodyBytes,
+	const bodyLimit = body.limit ?? LIMITS.requestBodyBytes;
+	if (body.bytes && body.bytes.length > bodyLimit)
+		throw new AppError(413, "BODY_TOO_LARGE", `The request body exceeds ${body.limit ? "10 MiB" : "64 KiB"}.`, {
+			limit: bodyLimit,
 			actual: body.bytes.length,
 			unit: "bytes",
 			scope: "request-body",
@@ -302,6 +423,7 @@ export function compileRequest({ request, collection, environment, authOverride,
 		authMode: resolvedAuth.mode,
 		authSource: source,
 		authTemplate: resolvedAuth,
+		digest,
 		redaction: {
 			values: [...new Set(redaction.values.filter(Boolean))],
 			headerNames: [...redaction.headerNames],

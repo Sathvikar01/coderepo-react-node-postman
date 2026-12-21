@@ -1,3 +1,4 @@
+import { fillPathVariables } from "../../shared/utils/request-model.js";
 import { compileRequest } from "../executions/request-compiler.js";
 import { SENSITIVE_MATCH_HEADERS } from "./mock-matcher.js";
 
@@ -30,7 +31,12 @@ function firstByKey(rows, keyOf) {
 export function matchTargetFromRequest({ request, environment }) {
 	const authored = {
 		method: String(request?.method ?? "").toUpperCase(),
-		path: authoredPath(request?.urlTemplate),
+		path: authoredPath(
+			fillPathVariables(request?.urlTemplate, request?.pathVariables, {
+				text: (part) => part,
+				segment: (row) => String(row.value ?? "").trim() || `:${row.key}`,
+			}),
+		),
 		query: enabledRows(request?.query).map((row) => ({ key: String(row.key), value: String(row.value ?? "") })),
 		headers: enabledRows(request?.headers).map((row) => ({ key: String(row.key), value: String(row.value ?? "") })),
 	};
