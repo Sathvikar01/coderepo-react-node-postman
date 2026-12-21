@@ -1,18 +1,32 @@
 import { useState } from "react";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
-import { SelectMenu } from "../../shared/components/SelectMenu.jsx";
-import { useRovingTabs } from "../../shared/hooks/useRovingTabs.js";
+import { Code2, FilePlus2, Save, Send, Square } from "lucide-react";
+import {
+	Button,
+	Field,
+	Menu,
+	Notice,
+	SegmentedControl,
+	Select,
+	Switch,
+	Tab,
+	TabList,
+	TabPanel,
+	Tabs,
+	TextArea,
+	TextInput,
+} from "../../shared/ui/index.js";
 import { AssertionEditor } from "../scripts/AssertionEditor.jsx";
 import { ScriptEditor } from "../scripts/ScriptEditor.jsx";
 import { assertionsOf, enabledAssertionCount } from "../scripts/assertions.js";
 import { KeyValueEditor } from "./KeyValueEditor.jsx";
 
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+const NO_BODY_METHODS = ["GET", "HEAD"];
 const BODY_MODES = [
 	{ value: "none", label: "None" },
 	{ value: "json", label: "JSON" },
 	{ value: "text", label: "Text" },
-	{ value: "urlencoded", label: "Form URL encoded" },
+	{ value: "urlencoded", label: "Form" },
 ];
 const AUTH_MODES = [
 	{ value: "inherit", label: "Inherit from collection" },
@@ -21,160 +35,233 @@ const AUTH_MODES = [
 	{ value: "basic", label: "Basic auth" },
 	{ value: "apiKey", label: "API key" },
 ];
+const API_KEY_PLACEMENT = [
+	{ value: "header", label: "Header" },
+	{ value: "query", label: "Query parameter" },
+];
+const SCRIPT_PHASES = [
+	{ value: "preRequest", label: "Pre-request" },
+	{ value: "test", label: "Post-response" },
+];
 
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
+const MOD = isMac ? "⌘" : "Ctrl";
 const countEnabled = (rows = []) => rows.filter((row) => row.enabled && row.key.trim()).length;
+const SetMark = () => (
+	<>
+		<span aria-hidden="true" className="rb__tab-mark" />
+		<span className="sr-only">(set)</span>
+	</>
+);
+
+function defaultAuth(mode) {
+	if (mode === "bearer") return { mode: "bearer", tokenTemplate: "" };
+	if (mode === "basic") return { mode: "basic", usernameTemplate: "", passwordTemplate: "" };
+	if (mode === "apiKey") return { mode: "apiKey", key: "", valueTemplate: "", in: "header" };
+	if (mode === "inherit") return { mode: "inherit" };
+	return { mode: "none" };
+}
 
 function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverrideChange }) {
-	const [sendOnly, setSendOnly] = useState(Boolean(authOverride));
+	// A non-null override means "send-only" mode: it applies to the next send and is never saved.
+	const sendOnly = authOverride != null;
 	const saved = auth ?? { mode: "none" };
-	const effective = sendOnly ? (authOverride ?? { mode: "none" }) : saved;
+	const effective = sendOnly ? authOverride : saved;
 	const mode = effective.mode ?? "none";
-
-	const defaultAuth = (nextMode) =>
-		nextMode === "bearer"
-			? { mode: "bearer", tokenTemplate: "" }
-			: nextMode === "basic"
-				? { mode: "basic", usernameTemplate: "", passwordTemplate: "" }
-				: nextMode === "apiKey"
-					? { mode: "apiKey", key: "", valueTemplate: "", in: "header" }
-					: nextMode === "inherit"
-						? { mode: "inherit" }
-						: { mode: "none" };
-
 	const commit = (next) => (sendOnly ? onOverrideChange(next) : onAuthChange(next));
-	const setMode = (nextMode) => commit(defaultAuth(nextMode));
 	const update = (patch) => commit({ ...effective, ...patch });
+	// Send-only values can be real credentials, so they are masked on screen.
+	const secretType = sendOnly ? "password" : "text";
 	const inheritSource = saved.mode === "inherit" ? collectionAuth : null;
 
 	return (
-		<div className="settings-grid">
-			<div className="field-row">
-				<label htmlFor="auth-mode">Authentication</label>
-				<SelectMenu ariaLabel="Authentication mode" id="auth-mode" options={AUTH_MODES} value={mode} onChange={setMode} />
-			</div>
-			<div>
-				<button
-					className="text-button"
-					type="button"
-					onClick={() => {
-						if (sendOnly) {
-							setSendOnly(false);
-							onOverrideChange(null);
-						} else {
-							setSendOnly(true);
-							onOverrideChange({ mode: "none" });
-						}
-					}}
-				>
-					{sendOnly ? "Edit saved authentication" : "Use a send-only override"}
-				</button>
-			</div>
+		<div className="rb__form">
+			<Switch
+				checked={sendOnly}
+				description="Use credentials for the next send only. They are never saved."
+				label="Send-only override"
+				onChange={(next) => onOverrideChange(next ? { mode: "none" } : null)}
+			/>
+			<Field label={sendOnly ? "Override type" : "Type"}>
+				<Select aria-label="Authentication mode" options={AUTH_MODES} value={mode} onChange={(event) => commit(defaultAuth(event.target.value))} />
+			</Field>
 			{!sendOnly && mode === "inherit" && (
-				<p className="field-hint">
+				<p className="rb__hint">
 					{inheritSource
 						? `Inherited from the collection: ${inheritSource.mode === "none" ? "no authentication" : inheritSource.mode}.`
-						: "Attach this request to a collection to inherit its authentication."}
+						: "Save this request to a collection to inherit its authentication."}
 				</p>
 			)}
 			{mode === "bearer" && (
-				<div className="field-row">
-					<label htmlFor="auth-token">Token</label>
-					<input id="auth-token" placeholder="{{orders_token}}" type="text" value={effective.tokenTemplate ?? ""} onChange={(event) => update({ tokenTemplate: event.target.value })} />
-				</div>
+				<Field label="Token">
+					<TextInput
+						autoComplete="off"
+						code
+						placeholder="{{orders_token}}"
+						spellCheck={false}
+						type={secretType}
+						value={effective.tokenTemplate ?? ""}
+						onChange={(event) => update({ tokenTemplate: event.target.value })}
+					/>
+				</Field>
 			)}
 			{mode === "basic" && (
-				<>
-					<div className="field-row">
-						<label htmlFor="auth-username">Username</label>
-						<input id="auth-username" type="text" value={effective.usernameTemplate ?? ""} onChange={(event) => update({ usernameTemplate: event.target.value })} />
-					</div>
-					<div className="field-row">
-						<label htmlFor="auth-password">Password</label>
-						<input id="auth-password" type="text" value={effective.passwordTemplate ?? ""} onChange={(event) => update({ passwordTemplate: event.target.value })} />
-					</div>
-				</>
+				<div className="rb__pair">
+					<Field label="Username">
+						<TextInput
+							autoComplete="off"
+							code
+							spellCheck={false}
+							value={effective.usernameTemplate ?? ""}
+							onChange={(event) => update({ usernameTemplate: event.target.value })}
+						/>
+					</Field>
+					<Field label="Password">
+						<TextInput
+							autoComplete="off"
+							code
+							spellCheck={false}
+							type={secretType}
+							value={effective.passwordTemplate ?? ""}
+							onChange={(event) => update({ passwordTemplate: event.target.value })}
+						/>
+					</Field>
+				</div>
 			)}
 			{mode === "apiKey" && (
 				<>
-					<div className="field-row">
-						<label htmlFor="auth-key">Key name</label>
-						<input id="auth-key" type="text" value={effective.key ?? ""} onChange={(event) => update({ key: event.target.value })} />
+					<div className="rb__pair">
+						<Field label="Key name">
+							<TextInput autoComplete="off" code spellCheck={false} value={effective.key ?? ""} onChange={(event) => update({ key: event.target.value })} />
+						</Field>
+						<Field label="Value">
+							<TextInput
+								autoComplete="off"
+								code
+								spellCheck={false}
+								type={secretType}
+								value={effective.valueTemplate ?? ""}
+								onChange={(event) => update({ valueTemplate: event.target.value })}
+							/>
+						</Field>
 					</div>
-					<div className="field-row">
-						<label htmlFor="auth-value">Value</label>
-						<input id="auth-value" type="text" value={effective.valueTemplate ?? ""} onChange={(event) => update({ valueTemplate: event.target.value })} />
-					</div>
-					<div className="field-row">
-						<label htmlFor="auth-in">Add to</label>
-						<SelectMenu ariaLabel="Where to add the API key" id="auth-in" options={[{ value: "header", label: "Header" }, { value: "query", label: "Query" }]} value={effective.in ?? "header"} onChange={(value) => update({ in: value })} />
-					</div>
+					<Field label="Add to">
+						<Select options={API_KEY_PLACEMENT} value={effective.in ?? "header"} onChange={(event) => update({ in: event.target.value })} />
+					</Field>
 				</>
 			)}
-			<p className="field-hint">
-				{sendOnly
-					? "This override applies to the next send only and is never saved."
-					: "Saved credential fields must use variable references such as {{orders_token}}."}
-			</p>
+			{!sendOnly && ["bearer", "basic", "apiKey"].includes(mode) && (
+				<p className="rb__hint">
+					Saved credentials must be variable references, such as <code className="code">{"{{orders_token}}"}</code>.
+				</p>
+			)}
 		</div>
 	);
 }
 
-function BodyEditor({ body, onChange }) {
+function jsonProblem(text) {
+	if (!text.trim() || text.includes("{{")) return null;
+	try {
+		JSON.parse(text);
+		return null;
+	} catch (error) {
+		return error.message;
+	}
+}
+
+function BodyEditor({ body, method, onChange }) {
+	if (NO_BODY_METHODS.includes(method)) {
+		return <p className="rb__hint">{method} requests do not send a body. Change the method to add one.</p>;
+	}
 	const update = (patch) => onChange({ ...body, ...patch });
 	const changeMode = (mode) => {
 		if (mode === "none") return onChange({ mode: "none" });
 		if (mode === "json") return onChange({ mode: "json", text: body.mode === "json" ? (body.text ?? "") : "{\n  \n}" });
-		if (mode === "text")
-			return onChange({ mode: "text", text: body.mode === "text" ? (body.text ?? "") : "", contentType: "text/plain" });
+		if (mode === "text") return onChange({ mode: "text", text: body.mode === "text" ? (body.text ?? "") : "", contentType: "text/plain" });
 		return onChange({ mode: "urlencoded", rows: body.mode === "urlencoded" ? (body.rows ?? []) : [] });
 	};
+	const problem = body.mode === "json" ? jsonProblem(body.text ?? "") : null;
+	const canFormat = body.mode === "json" && !problem && (body.text ?? "").trim() && !(body.text ?? "").includes("{{");
+
 	return (
-		<div className="raw-editor">
-			<div className="field-row">
-				<label htmlFor="body-mode">Body type</label>
-				<SelectMenu
-					ariaLabel="Body type"
-					id="body-mode"
-					options={BODY_MODES}
-					value={body.mode}
-					onChange={changeMode}
-				/>
+		<div className="rb__form">
+			<div className="rb__toolbar">
+				<SegmentedControl label="Body type" options={BODY_MODES} size="sm" value={body.mode} onChange={changeMode} />
+				{canFormat && (
+					<Button size="sm" variant="ghost" onClick={() => update({ text: JSON.stringify(JSON.parse(body.text), null, 2) })}>
+						Format JSON
+					</Button>
+				)}
 			</div>
-			{body.mode === "none" && (
-				<p className="field-hint">This request is sent without a body. GET and HEAD requests never include one.</p>
-			)}
+			{body.mode === "none" && <p className="rb__hint">This request has no body.</p>}
 			{(body.mode === "json" || body.mode === "text") && (
-				<>
-					<textarea
-						aria-label={body.mode === "json" ? "JSON body" : "Text body"}
-						spellCheck="false"
-						value={body.text ?? ""}
-						onChange={(event) => update({ text: event.target.value })}
-					/>
-					{body.mode === "json" && (
-						<p className="field-hint">
-							Variables are interpolated literally. Numeric values can replace an unquoted placeholder; strings containing
-							quotes or line breaks must be escaped by you. The JSON is validated after interpolation.
-						</p>
-					)}
-					{body.mode === "text" && (
-						<div className="field-row">
-							<label htmlFor="body-content-type">Content type</label>
-							<input
-								id="body-content-type"
-								type="text"
-								value={body.contentType ?? "text/plain"}
-								onChange={(event) => update({ contentType: event.target.value })}
-							/>
-						</div>
-					)}
-				</>
+				<TextArea
+					aria-label={body.mode === "json" ? "JSON body" : "Text body"}
+					className="rb__code"
+					code
+					rows={12}
+					spellCheck={false}
+					value={body.text ?? ""}
+					onChange={(event) => update({ text: event.target.value })}
+				/>
+			)}
+			{body.mode === "json" && (
+				<p className={problem ? "rb__hint rb__hint--warn" : "rb__hint"} role={problem ? "status" : undefined}>
+					{problem
+						? `Not valid JSON yet: ${problem}`
+						: "Variables are inserted as written, then the JSON is checked. Escape quotes and line breaks in string values yourself."}
+				</p>
+			)}
+			{body.mode === "text" && (
+				<Field label="Content type">
+					<TextInput code spellCheck={false} value={body.contentType ?? "text/plain"} onChange={(event) => update({ contentType: event.target.value })} />
+				</Field>
 			)}
 			{body.mode === "urlencoded" && (
-				<KeyValueEditor label="Form fields" rows={body.rows ?? []} onChange={(rows) => update({ rows })} keyPlaceholder="Field" />
+				<KeyValueEditor keyPlaceholder="Field" label="Form fields" rows={body.rows ?? []} onChange={(rows) => update({ rows })} />
 			)}
 		</div>
 	);
+}
+
+function TimeoutField({ bounds, value, onCommit }) {
+	const [text, setText] = useState(String(value));
+	const [seen, setSeen] = useState(value);
+	if (seen !== value) {
+		setSeen(value);
+		setText(String(value));
+	}
+	const clamp = (raw) => Math.min(bounds.max, Math.max(bounds.min, Number(raw) || bounds.min));
+	return (
+		<Field hint={`Between ${bounds.min.toLocaleString()} and ${bounds.max.toLocaleString()} ms.`} label="Timeout (ms)">
+			<TextInput
+				className="rb__number num"
+				inputMode="numeric"
+				max={bounds.max}
+				min={bounds.min}
+				step="100"
+				type="number"
+				value={text}
+				onBlur={() => {
+					const next = clamp(text);
+					setText(String(next));
+					if (next !== value) onCommit(next);
+				}}
+				onChange={(event) => {
+					setText(event.target.value);
+					const number = Number(event.target.value);
+					if (event.target.value && number >= bounds.min && number <= bounds.max) onCommit(number);
+				}}
+			/>
+		</Field>
+	);
+}
+
+function readOnlyReason(canWrite, canExecute) {
+	if (!canWrite && !canExecute) return "Your role can view this request but cannot send or save it. Ask a workspace owner for the editor role.";
+	if (!canExecute) return "Your role cannot send requests. Ask a workspace owner for the editor role.";
+	if (!canWrite) return "Your role cannot save to collections. You can still edit and send this draft.";
+	return null;
 }
 
 export function RequestBuilder({
@@ -197,187 +284,183 @@ export function RequestBuilder({
 	savedName,
 }) {
 	const [section, setSection] = useState("params");
-	const tabs = useRovingTabs();
-	const disabledBody = ["GET", "HEAD"].includes(request.method);
+	const [scriptPhase, setScriptPhase] = useState("preRequest");
+	const noBody = NO_BODY_METHODS.includes(request.method);
 	const timeoutBounds = { min: executionPolicy?.minTimeoutMs ?? 100, max: executionPolicy?.maxTimeoutMs ?? 30000 };
+	const scripts = { preRequest: request.scripts?.preRequest ?? "", test: request.scripts?.test ?? "" };
+	const scriptCount = (scripts.preRequest.trim() ? 1 : 0) + (scripts.test.trim() ? 1 : 0);
+	const reason = readOnlyReason(canWrite, canExecute);
+	const environmentCount = environments?.length ?? 0;
+
 	const sections = [
-		{ id: "params", label: "Params", badge: countEnabled(request.query) },
-		{ id: "headers", label: "Headers", badge: countEnabled(request.headers) },
-		{ id: "body", label: "Body", badge: request.body.mode === "none" ? 0 : 1 },
-		{ id: "auth", label: "Auth", badge: request.auth.mode === "inherit" ? 0 : 1 },
-		{ id: "preRequest", label: "Pre-request", badge: request.scripts?.preRequest?.trim() ? 1 : 0 },
-		{ id: "tests", label: "Tests", badge: request.scripts?.test?.trim() ? 1 : 0 },
-		{ id: "assertions", label: "Assertions", badge: enabledAssertionCount(request) },
-		{ id: "settings", label: "Settings", badge: 0 },
+		{ id: "params", label: "Params", count: countEnabled(request.query) },
+		{ id: "headers", label: "Headers", count: countEnabled(request.headers) },
+		{ id: "body", label: "Body", set: !noBody && request.body.mode !== "none" },
+		{ id: "auth", label: "Auth", set: request.auth.mode !== "inherit" || authOverride != null },
+		{ id: "scripts", label: "Scripts", count: scriptCount },
+		{ id: "tests", label: "Tests", count: enabledAssertionCount(request) },
+		{ id: "settings", label: "Settings" },
 	];
+
+	const sendTitle = running
+		? "Cancel this send"
+		: canExecute
+			? `Send request (${MOD}+Enter)`
+			: "Your role cannot send requests.";
+
 	return (
-		<section aria-label="Request builder" className="request-builder">
-			<div className="request-title-row">
-				<input
-					aria-label="Request name"
-					className="request-name-input"
-					placeholder="Request name"
-					type="text"
-					value={request.name}
-					onChange={(event) => onChange({ name: event.target.value })}
-				/>
-				{savedName && <span className="field-hint">Saved in {savedName}</span>}
-				<button
-					className="button"
-					disabled={!canWrite}
-					title={
-						canWrite ? "Save this request into its collection" : "Your workspace role cannot change collections. Ask an owner for the editor role."
-					}
-					type="button"
-					onClick={onSave}
-				>
-					<MaterialIcon size={18}>save</MaterialIcon>
-					<span className="button-label">Save</span>
-				</button>
+		<section aria-label="Request builder" className="rb" data-testid="request-builder">
+			<div className="rb__identity" data-testid="request-identity">
+				<div className="rb__title">
+					<input
+						aria-label="Request name"
+						className="rb__name"
+						data-testid="request-name"
+						maxLength={200}
+						placeholder="Untitled request"
+						type="text"
+						value={request.name}
+						onChange={(event) => onChange({ name: event.target.value })}
+					/>
+					<p className="rb__where">
+						{hasCollection ? (
+							<>
+								Saved in <span className="rb__where-name">{savedName || "a collection"}</span>
+							</>
+						) : (
+							"Unsaved draft"
+						)}
+					</p>
+				</div>
+				<div className="rb__identity-actions">
+					<Button
+						aria-keyshortcuts={isMac ? "Meta+S" : "Control+S"}
+						disabled={!canWrite}
+						icon={Save}
+						size="sm"
+						title={canWrite ? `Save request (${MOD}+S)` : "Your role cannot save to collections."}
+						onClick={onSave}
+					>
+						Save
+					</Button>
+					<Menu
+						items={[
+							{ label: "Export code", icon: Code2, onSelect: onExport },
+							{ separator: true },
+							{ label: "New request", icon: FilePlus2, onSelect: onCancel, hint: "Opens a blank draft" },
+						]}
+						label="Request actions"
+						size="sm"
+					/>
+				</div>
 			</div>
-			<div className="url-bar">
-				<SelectMenu
-					ariaLabel="HTTP method"
-					className="method-select"
+
+			<div className="rb__command">
+				<Select
+					aria-label="HTTP method"
+					className="rb__method"
+					data-method={METHODS.includes(request.method) ? request.method : "OTHER"}
 					options={METHODS.map((method) => ({ value: method, label: method }))}
 					value={request.method}
-					onChange={(method) =>
-					onChange({
-						method,
-						...(["GET", "HEAD"].includes(method) && request.body.mode !== "none" ? { body: { mode: "none" } } : {}),
-					})
-				}
+					onChange={(event) => {
+						const method = event.target.value;
+						onChange({ method, ...(NO_BODY_METHODS.includes(method) && request.body.mode !== "none" ? { body: { mode: "none" } } : {}) });
+					}}
 				/>
 				<input
 					aria-label="Request URL"
-					className="url-input"
-					placeholder="https://api.example.com/resource or http://127.0.0.1:8000/demo/v1/echo"
-					spellCheck="false"
+					autoComplete="off"
+					className="input input--code rb__url"
+					data-testid="request-url"
+					placeholder="https://api.example.com/orders/{{order_id}}"
+					spellCheck={false}
 					type="text"
 					value={request.urlTemplate}
 					onChange={(event) => onChange({ urlTemplate: event.target.value })}
 				/>
-				<button className="button code-button" title="Generate code for this request" type="button" onClick={onExport}>
-					<MaterialIcon size={18}>code</MaterialIcon>
-					<span className="button-label">Code</span>
-				</button>
-				<button
-					className={`send-button ${running ? "cancel" : ""}`}
+				<Button
+					aria-keyshortcuts={running ? undefined : isMac ? "Meta+Enter" : "Control+Enter"}
+					className="rb__send"
+					data-testid="send-button"
 					disabled={!canExecute && !running}
-					title={
-						canExecute || running
-							? "Send this request"
-							: "Your workspace role cannot execute requests. Ask an owner for the editor role."
-					}
-					type="button"
+					icon={running ? Square : Send}
+					title={sendTitle}
+					variant={running ? "secondary" : "primary"}
 					onClick={onSend}
 				>
-					<MaterialIcon size={18}>{running ? "stop" : "send"}</MaterialIcon>
 					{running ? "Cancel" : "Send"}
-				</button>
+				</Button>
 			</div>
-			<div className="request-editor-tabs" role="tablist" aria-label="Request sections" ref={tabs.listRef} onKeyDown={tabs.onKeyDown}>
-				{sections.map((item) => (
-					<button
-						aria-controls={`request-editor-${item.id}`}
-						aria-selected={section === item.id}
-						className="editor-tab"
-						id={`request-editor-tab-${item.id}`}
-						key={item.id}
-						role="tab"
-						tabIndex={section === item.id ? 0 : -1}
-						type="button"
-						onClick={() => setSection(item.id)}
-					>
-						{item.label}
-						{item.badge > 0 && <span className="badge">{item.badge}</span>}
-					</button>
-				))}
-			</div>
-			<div
-				aria-labelledby={`request-editor-tab-${section}`}
-				className="request-editor-body"
-				id={`request-editor-${section}`}
-				role="tabpanel"
-			>
-				{section === "params" && (
-					<KeyValueEditor label="Query parameters" rows={request.query} onChange={(query) => onChange({ query })} />
-				)}
-				{section === "headers" && (
-					<KeyValueEditor label="Headers" rows={request.headers} onChange={(headers) => onChange({ headers })} />
-				)}
-				{section === "body" && (
-					<BodyEditor body={disabledBody ? { mode: "none" } : request.body} onChange={(body) => onChange({ body })} />
-				)}
-				{section === "auth" && (
-					<AuthEditor
-						auth={request.auth}
-						authOverride={authOverride}
-						collectionAuth={collectionAuth}
-						onAuthChange={(auth) => onChange({ auth })}
-						onOverrideChange={onOverrideChange}
-					/>
-				)}
-				{section === "preRequest" && (
-					<ScriptEditor
-						kind="preRequest"
-						value={request.scripts?.preRequest ?? ""}
-						onChange={(preRequest) => onChange({ scripts: { test: request.scripts?.test ?? "", preRequest } })}
-					/>
-				)}
-				{section === "tests" && (
-					<ScriptEditor
-						kind="test"
-						value={request.scripts?.test ?? ""}
-						onChange={(test) => onChange({ scripts: { preRequest: request.scripts?.preRequest ?? "", test } })}
-					/>
-				)}
-				{section === "assertions" && (
-					<AssertionEditor assertions={assertionsOf(request)} onChange={(assertions) => onChange({ assertions })} />
-				)}
-				{section === "settings" && (
-					<div className="settings-grid">
-						<div className="field-row">
-							<label htmlFor="request-timeout">Timeout (ms)</label>
-							<input
-								id="request-timeout"
-								max={timeoutBounds.max}
-								min={timeoutBounds.min}
-								step="100"
-								type="number"
-								value={request.settings.timeoutMs}
-								onChange={(event) =>
-									onChange({
-										settings: {
-											...request.settings,
-											timeoutMs: Math.min(
-												timeoutBounds.max,
-												Math.max(timeoutBounds.min, Number(event.target.value) || timeoutBounds.min),
-											),
-										},
-									})
-								}
+
+			{reason && (
+				<Notice className="rb__notice" tone="neutral">
+					{reason}
+				</Notice>
+			)}
+
+			<Tabs className="rb__tabs" idPrefix="request-editor" value={section} onChange={setSection}>
+				<TabList label="Request sections">
+					{sections.map((item) => (
+						<Tab count={item.count ?? null} indicator={item.set ? <SetMark /> : null} key={item.id} value={item.id}>
+							<span data-testid={`request-tab-${item.id}`}>{item.label}</span>
+						</Tab>
+					))}
+				</TabList>
+				<div className="rb__panel">
+					<TabPanel value="params">
+						<KeyValueEditor label="Query parameters" rows={request.query} onChange={(query) => onChange({ query })} />
+					</TabPanel>
+					<TabPanel value="headers">
+						<KeyValueEditor label="Headers" rows={request.headers} onChange={(headers) => onChange({ headers })} />
+					</TabPanel>
+					<TabPanel value="body">
+						<BodyEditor body={request.body} method={request.method} onChange={(body) => onChange({ body })} />
+					</TabPanel>
+					<TabPanel value="auth">
+						<AuthEditor
+							auth={request.auth}
+							authOverride={authOverride}
+							collectionAuth={collectionAuth}
+							onAuthChange={(auth) => onChange({ auth })}
+							onOverrideChange={onOverrideChange}
+						/>
+					</TabPanel>
+					<TabPanel value="scripts">
+						<div className="rb__form">
+							<SegmentedControl label="Script phase" options={SCRIPT_PHASES} size="sm" value={scriptPhase} onChange={setScriptPhase} />
+							<ScriptEditor
+								key={scriptPhase}
+								kind={scriptPhase}
+								value={scripts[scriptPhase]}
+								onChange={(text) => onChange({ scripts: { ...scripts, [scriptPhase]: text } })}
 							/>
 						</div>
-						<p className="field-hint">
-							Bounds: {timeoutBounds.min.toLocaleString()}–{timeoutBounds.max.toLocaleString()} ms. Draft version{" "}
-							{draftVersion}.{" "}
-							{hasCollection
-								? "Saved sends freeze the collection revision."
-								: "This request is not attached to a collection yet."}{" "}
-							Environment variables resolve at send time from the active environment and collection defaults.
-						</p>
-						<p className="field-hint">
-							{environments.length} environment{environments.length === 1 ? "" : "s"} available in this profile.
-						</p>
-					</div>
-				)}
-			</div>
-			<div className="request-builder-footer">
-				<button className="text-button" type="button" onClick={onCancel}>
-					Send a scratch request instead
-				</button>
-			</div>
+					</TabPanel>
+					<TabPanel value="tests">
+						<AssertionEditor assertions={assertionsOf(request)} onChange={(assertions) => onChange({ assertions })} />
+					</TabPanel>
+					<TabPanel value="settings">
+						<div className="rb__form">
+							<TimeoutField
+								bounds={timeoutBounds}
+								value={request.settings.timeoutMs}
+								onCommit={(timeoutMs) => onChange({ settings: { ...request.settings, timeoutMs } })}
+							/>
+							<dl className="facts rb__facts">
+								<dt>Draft version</dt>
+								<dd className="num">{draftVersion}</dd>
+								<dt>Collection</dt>
+								<dd>{hasCollection ? "Saved sends freeze the collection revision." : "Not saved to a collection yet."}</dd>
+								<dt>Variables</dt>
+								<dd>
+									Resolve at send time from the active environment and collection defaults. {environmentCount}{" "}
+									{environmentCount === 1 ? "environment is" : "environments are"} available.
+								</dd>
+							</dl>
+						</div>
+					</TabPanel>
+				</div>
+			</Tabs>
 		</section>
 	);
 }

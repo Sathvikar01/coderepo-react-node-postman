@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Tracer symbol">
-  <rect width="64" height="64" rx="14" fill="#0D1117"/>
-  <path d="M11 38h10l7-19 11 30 7-19h8" fill="none" stroke="#63F5B5" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="53" cy="30" r="4.5" fill="#63F5B5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="8" fill="#13213a"/>
+  <path d="M10 7.5v9a6 6 0 0 0 6 6h4.5" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="10" cy="7.5" r="2.6" fill="#ffffff"/>
+  <circle cx="23" cy="22.5" r="3" fill="none" stroke="#7c9bff" stroke-width="2.4"/>
 </svg>

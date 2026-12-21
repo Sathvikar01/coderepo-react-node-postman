@@ -1,0 +1,150 @@
+/* auth: the sign-in page. Left: name, tagline and the trace mark. Right: the form. */
+
+.auth {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	min-height: 100dvh;
+	background: var(--paper);
+}
+
+.auth__intro {
+	display: grid;
+	align-content: center;
+	gap: var(--space-4);
+	padding: var(--space-12) var(--space-10);
+}
+
+.auth__name {
+	font-size: var(--text-3xl);
+	font-weight: var(--weight-semibold);
+	letter-spacing: -0.01em;
+	line-height: var(--leading-tight);
+}
+
+.auth__tagline {
+	max-width: 32ch;
+	color: var(--ink-soft);
+	font-size: var(--text-lg);
+}
+
+/* The trace: one ink line, three nodes. The last node is filled. */
+.auth__trace {
+	width: 160px;
+	height: auto;
+	margin-top: var(--space-6);
+	overflow: visible;
+}
+
+.auth__trace-line {
+	stroke: var(--ink);
+	stroke-width: 1.5;
+}
+
+.auth__trace-node {
+	fill: var(--paper);
+	stroke: var(--ink);
+	stroke-width: 1.5;
+}
+
+.auth__trace-node--end {
+	fill: var(--ink);
+}
+
+.auth__trace-label {
+	fill: var(--ink-soft);
+	font-family: var(--font-ui);
+	font-size: 14px;
+}
+
+.auth__panel {
+	display: grid;
+	align-content: center;
+	justify-items: center;
+	gap: var(--space-6);
+	padding: var(--space-12) var(--space-8);
+	border-left: 1px solid var(--rule);
+	background: var(--sheet);
+}
+
+.auth__form,
+.auth__demo {
+	width: 100%;
+	max-width: 360px;
+}
+
+.auth__form {
+	display: grid;
+	gap: var(--space-4);
+}
+
+.auth__title {
+	margin-bottom: var(--space-2);
+	font-size: var(--text-2xl);
+	font-weight: var(--weight-semibold);
+	line-height: var(--leading-tight);
+}
+
+.auth__actions {
+	display: grid;
+	margin-top: var(--space-2);
+}
+
+.auth__submit {
+	width: 100%;
+}
+
+.auth__error {
+	color: var(--fail);
+	font-size: var(--text-sm);
+	line-height: var(--leading-snug);
+}
+
+.auth__demo {
+	display: grid;
+	justify-items: start;
+	gap: var(--space-1);
+	padding-top: var(--space-4);
+	border-top: 1px solid var(--rule);
+}
+
+.auth__demo-text {
+	color: var(--ink-soft);
+	font-size: var(--text-sm);
+}
+
+@media (max-width: 767px) {
+	.auth {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: auto 1fr;
+	}
+
+	.auth__intro {
+		gap: var(--space-2);
+		padding: var(--space-8) var(--space-5) var(--space-5);
+	}
+
+	.auth__name {
+		font-size: var(--text-2xl);
+	}
+
+	.auth__tagline {
+		font-size: var(--text-md);
+	}
+
+	.auth__trace {
+		margin-top: var(--space-3);
+	}
+
+	.auth__panel {
+		align-content: start;
+		justify-items: stretch;
+		padding: var(--space-6) var(--space-5) var(--space-8);
+		border-top: 1px solid var(--rule);
+		border-left: 0;
+	}
+
+	.auth__form,
+	.auth__demo {
+		max-width: none;
+	}
+}

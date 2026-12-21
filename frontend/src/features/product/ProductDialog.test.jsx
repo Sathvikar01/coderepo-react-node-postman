@@ -31,12 +31,12 @@ describe("WorkflowProgression", () => {
 		const html = renderToStaticMarkup(<WorkflowProgression workflow={VERIFICATION_WORKFLOW} currentStep="nope" />);
 		expect(html).not.toContain('aria-current="step"');
 		// With no current step the hint paragraph is omitted rather than showing a false step.
-		expect(html).not.toContain("workflow-current-hint");
+		expect(html).not.toContain("product-steps__hint");
 	});
 
 	test("compact mode drops the hint paragraph but keeps every label accessible", () => {
 		const html = renderToStaticMarkup(<WorkflowProgression compact currentStep="proof" label="Verification workflow" workflow={VERIFICATION_WORKFLOW} />);
-		expect(html).not.toContain("workflow-current-hint");
+		expect(html).not.toContain("product-steps__hint");
 		expect(html).toContain("Contract Check");
 		expect(html).toContain('aria-label="Verification workflow"');
 	});
@@ -59,7 +59,7 @@ describe("ProductDialog", () => {
 		const html = render("help");
 		expect(html).toContain('aria-label="Tracer — Getting Started"');
 		expect(html).toContain("Getting Started");
-		expect(html).toContain("Close product information");
+		expect(html).toContain('aria-label="Close"');
 	});
 
 	test("exposes all five surfaces as a single tablist with the active one selected", () => {
@@ -115,7 +115,7 @@ describe("ProductDialog", () => {
 		// passed, so pressing a tab key threw inside SurfaceTabs. The dialog must wire
 		// the keyboard contract itself.
 		const source = readRepoFile("frontend/src/features/product/ProductDialog.jsx");
-		expect(source).toContain("useRovingTabs()");
+		expect(source).toContain("useRovingTabs(");
 		expect(source).not.toContain("tabs,");
 		// And the rendered markup must carry the tablist that contract needs.
 		expect(render("about")).toContain('role="tablist"');

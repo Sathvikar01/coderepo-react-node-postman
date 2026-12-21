@@ -19,6 +19,8 @@ const RUN_TIMEOUT_MS = 10 * 60 * 1000;
 const CALL_TIMEOUT_MS = 25000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// 9460..9859: clear of the shared DevTools endpoints (9222 and 9333) and of
+// phase24 (9060..9219). These are this script's own browsers, not CDP_URL.
 const PORT_BASE = 9460 + (process.pid % 200) * 2;
 const ALEX_PORT = PORT_BASE;
 const JORDAN_PORT = PORT_BASE + 1;
@@ -27,6 +29,9 @@ const CHROME_CANDIDATES = [
 	process.env.TRACER_CHROME,
 	"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
 	"C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+	// Edge is Chromium and speaks the same DevTools protocol.
+	"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+	"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
 	"/usr/bin/google-chrome",
 	"/usr/bin/google-chrome-stable",
 	"/usr/bin/chromium",
@@ -248,13 +253,80 @@ async function signIn(context, email) {
 	await context.waitFor('document.querySelector("#workspace-email") !== null', "login screen");
 	await context.setInput("#workspace-email", email);
 	await context.setInput("#workspace-password", "password123");
-	await context.clickText("Next", ".workspace-login-actions");
+	const submitted = await context.evaluate('(() => { const form = document.querySelector("[data-testid=sign-in] form"); if (!form) return false; form.requestSubmit(); return true; })()');
+	if (!submitted) throw new Error(`${context.label}: sign-in form not found`);
 	await context.waitFor(
 		'[...document.querySelectorAll("button")].some((node) => node.getAttribute("aria-label")?.startsWith("Continue as"))',
 		"profile picker",
 	);
 	await context.click('[aria-label^="Continue as"]', "profile");
-	await context.waitFor('document.querySelector(".app-shell") !== null', "workspace");
+	await context.waitFor('document.querySelector("[data-testid=app-shell]") !== null', "workspace");
+}
+
+// The workspace switcher is a text menu trigger inside `.wsswitch`; its visible
+// text starts with a screen-reader "Workspace: " prefix.
+const WORKSPACE_TRIGGER = '.wsswitch button[aria-haspopup="menu"]';
+
+// Clicks an enabled menu item by its visible text in the open menu.
+async function chooseMenuItem(context, text) {
+	await context.retry(
+		() =>
+			context.evaluate(`(() => {
+				const item = [...document.querySelectorAll("[role=menu] [role=menuitem]")].find((node) => !node.disabled && node.textContent.includes(${JSON.stringify(text)}));
+				if (!item) return false;
+				item.click();
+				return true;
+			})()`),
+		`menu item "${text}"`,
+	);
+}
+
+// Opens the Collections panel. Clicking the current rail item closes the panel,
+// so click only when it is not current.
+async function showCollections(context) {
+	await context.evaluate(`(() => {
+		const rail = document.querySelector("[data-testid=rail-collections]");
+		if (rail && rail.getAttribute("aria-current") !== "true") rail.click();
+		return true;
+	})()`);
+	await context.waitFor('document.querySelector("[data-testid=navigator] [data-testid=tree-label]") !== null', `${context.label} collections tree`);
+}
+
+// Opens the collection's "Version history" sheet through its row menu.
+async function openVersions(context, collectionName) {
+	await showCollections(context);
+	await context.click(`[data-testid=tree-actions] [aria-label=${JSON.stringify("Actions for " + collectionName)}]`, "collection menu");
+	await chooseMenuItem(context, "Version history");
+	await context.waitFor('document.querySelector("[data-testid=versions-list]") !== null', `${context.label} versions sheet`);
+}
+
+// Selects a version row by its exact "vN" label (so v1 never matches v10).
+async function selectVersion(context, revision) {
+	await context.retry(
+		() =>
+			context.evaluate(`(() => {
+				const row = [...document.querySelectorAll("[data-testid=versions-row]")].find((n) => n.querySelector(".vsheet__rev")?.textContent.trim() === ${JSON.stringify("v" + revision)});
+				if (!row) return false;
+				row.click();
+				return true;
+			})()`),
+		`version row v${revision}`,
+	);
+}
+
+// Expands the named collection, then opens its first request.
+async function openFirstRequestOf(context, collectionName) {
+	await showCollections(context);
+	const expanded = await context.evaluate(`(() => {
+		const label = [...document.querySelectorAll("[data-testid=tree-row] [data-testid=tree-label]")].find((n) => n.querySelector(".colnav__name")?.textContent.trim() === ${JSON.stringify(collectionName)});
+		if (!label) return false;
+		label.click();
+		return true;
+	})()`);
+	if (!expanded) throw new Error(`${context.label}: collection "${collectionName}" is not in the tree`);
+	await context.waitFor('document.querySelector("[data-testid=tree-request] [data-testid=tree-label]") !== null', `${context.label} collection expanded`);
+	await context.evaluate('(() => { const label = document.querySelector("[data-testid=tree-request] [data-testid=tree-label]"); if (!label) return false; label.click(); return true; })()');
+	await context.waitFor('document.querySelector(\'[aria-label="Request URL"]\') !== null', `${context.label} request builder`);
 }
 
 // Runs a snippet inside the page with this user's own token and active workspace.
@@ -268,7 +340,7 @@ function apiBase(expression) {
 	})()`;
 }
 
-const toastText = `(() => document.querySelector(".toast-region")?.textContent.replace(/\\s+/g, " ").trim() || "")()`;
+const toastText = `(() => document.querySelector("[data-testid=toasts]")?.textContent.replace(/\\s+/g, " ").trim() || "")()`;
 
 async function smokeApi() {
 	const health = await fetch(`${API}/health`);
@@ -359,10 +431,10 @@ await (async () => {
 		const jordanSame = await jordan.evaluate(`localStorage.getItem("request-desk-workspace-id") === ${JSON.stringify(teamId)}`);
 		if (!jordanSame) throw new Error("Jordan is not in the team workspace");
 		for (const [who, context] of [["alex", alex], ["jordan", jordan]]) {
-			const command = await context.evaluate(`document.querySelector('[aria-label^="Workspace:"]')?.getAttribute("aria-label") || ""`);
-			if (!/API Platform Team/.test(command)) throw new Error(`${who} workspace command does not show the team workspace: ${command}`);
+			const command = await context.evaluate(`document.querySelector(${JSON.stringify(WORKSPACE_TRIGGER)})?.textContent.replace(/\\s+/g, " ").trim() || ""`);
+			if (!/Workspace: API Platform Team/.test(command)) throw new Error(`${who} workspace switcher does not show the team workspace: ${command}`);
 		}
-		pass("2. Both open API Platform Team through the Figma command rail", `workspace=${teamId.slice(-4)}`);
+		pass("2. Both open API Platform Team through the top-bar workspace switcher", `workspace=${teamId.slice(-4)}`);
 
 		// Same seeded collection visible to both (UI sidebar text).
 		const collectionName = await alex.evaluate(apiBase(`
@@ -371,8 +443,9 @@ await (async () => {
 			return { id: full._id, name: full.name, revision: full.revision, requestId: full.requests[0]?.id, method: full.requests[0]?.method };
 		`));
 		for (const [who, context] of [["alex", alex], ["jordan", jordan]]) {
+			await showCollections(context);
 			await context.waitFor(
-				`[...document.querySelectorAll(".tree .tree-label")].some((n) => n.textContent.includes(${JSON.stringify(collectionName.name)}))`,
+				`[...document.querySelectorAll("[data-testid=navigator] [data-testid=tree-label]")].some((n) => n.textContent.includes(${JSON.stringify(collectionName.name)}))`,
 				`${who} sees collection`,
 			);
 		}
@@ -402,76 +475,42 @@ await (async () => {
 		if (versions.length < 2 || versions[0].revision !== v2.revision) throw new Error("v2 missing from history: " + JSON.stringify(versions));
 		pass("6. Version v2 appears", versions.map((v) => `v${v.revision}:${v.action}`).join(" "));
 
-		// Activity stays inside the workspace dialog so the Figma resource index
-		// remains exactly Collections / History / Cookies / Examples.
-		await alex.click('[aria-label^="Workspace:"]', "workspace command");
-		await alex.waitFor('[...document.querySelectorAll(".menu [role=menuitem]")].some((n) => n.textContent.includes("Workspace activity"))', "workspace activity menu item");
-		await alex.evaluate(`(() => {
-			const item = [...document.querySelectorAll(".menu [role=menuitem]")].find((n) => n.textContent.includes("Workspace activity"));
-			if (!item) return false;
-			item.click();
-			return true;
-		})()`);
-		await alex.waitFor('document.querySelector(".workspace-activity") !== null', "activity view");
+		// Activity stays inside the workspace sheet; it is never a slot of the
+		// resource rail (the redesign added Reviews to that rail).
+		await alex.click(WORKSPACE_TRIGGER, "workspace command");
+		// "Workspace activity" is now "Activity" in the switcher menu.
+		await chooseMenuItem(alex, "Activity");
+		await alex.waitFor('document.querySelector("[data-testid=workspace-activity]") !== null', "activity view");
 		const activityText = await alex.waitFor(
-			'(() => { const node = document.querySelector(".workspace-activity"); if (!node) return ""; const text = node.textContent.replace(/\\s+/g, " ").trim(); if (!text || /Loading/i.test(text)) return ""; return text; })()',
+			'(() => { const node = document.querySelector("[data-testid=workspace-activity]"); if (!node) return ""; const text = node.textContent.replace(/\\s+/g, " ").trim(); if (!text || /Loading/i.test(text)) return ""; return text; })()',
 			"workspace activity",
 		);
-		if (!/revision 1 → 2|revision \d+ → \d+/.test(activityText)) throw new Error("No revision-transition activity: " + activityText.slice(0, 200));
+		// The arrow text "revision 1 → 2" is now "Revision 1 to 2".
+		if (!/Revision \d+ to \d+/.test(activityText)) throw new Error("No revision-transition activity: " + activityText.slice(0, 200));
 		if (!/View versions/.test(activityText)) throw new Error("Activity rows have no version links");
 		if (/authorization|set-cookie|password123/i.test(activityText)) throw new Error("Activity leaked sensitive material");
-		const resourceTabs = await alex.evaluate('document.querySelectorAll(".sidebar-tabs .sidebar-tab").length');
-		if (resourceTabs !== 4) throw new Error("Figma resource index drifted to " + resourceTabs + " slots");
-		pass("7. Activity stays live inside Manage while the Figma resource index remains four slots");
+		const resourceTabs = await alex.evaluate(
+			'Array.from(document.querySelectorAll("[data-testid=rail] [data-testid^=rail-]:not([data-testid=rail-local-runtime])")).map((n) => n.textContent.replace(/\\s+/g, " ").trim()).join("|")',
+		);
+		if (resourceTabs !== "Collections|History|Examples|Cookies|Reviews") throw new Error("Resource rail drifted: " + resourceTabs);
+		pass("7. Activity stays live inside Manage while the resource rail keeps its fixed slots");
 		await alex.escape();
-		await alex.waitFor('document.querySelector(".workspace-modal") === null', "activity dialog closed");
-		await alex.waitFor('document.querySelector(".tree") !== null', "collections tree");
+		await alex.waitFor('document.querySelector("[data-testid=workspace-dialog]") === null', "activity dialog closed");
 
 		// Alex opens v1 → v2 compare through the collection menu.
-		await alex.evaluate(`(() => {
-			const row = [...document.querySelectorAll(".tree-row")].find((n) => n.textContent.includes(${JSON.stringify(collectionName.name)}) && n.querySelector('[aria-haspopup="menu"]'));
-			if (!row) return false;
-			row.querySelector('[aria-haspopup="menu"]').click();
-			return true;
-		})()`);
-		await alex.waitFor('[...document.querySelectorAll(".menu [role=menuitem]")].some((n) => n.textContent.includes("Versions"))', "versions menu item");
-		await alex.evaluate(`(() => {
-			const item = [...document.querySelectorAll(".menu [role=menuitem]")].find((n) => n.textContent.includes("Versions"));
-			if (!item) return false;
-			item.click();
-			return true;
-		})()`);
-		await alex.waitFor('document.querySelector(".versions-list") !== null', "versions dialog");
-		await alex.evaluate(`(() => {
-			const row = [...document.querySelectorAll(".versions-row")].find((n) => n.textContent.includes("v1"));
-			if (!row) return false;
-			row.click();
-			return true;
-		})()`);
+		await openVersions(alex, collectionName.name);
+		await selectVersion(alex, 1);
 		const diffText = await alex.waitFor(
-			'(() => document.querySelector(".version-diff")?.textContent.replace(/\\s+/g, " ").trim() || "")()',
+			'(() => document.querySelector("[data-testid=version-diff]")?.textContent.replace(/\\s+/g, " ").trim() || "")()',
 			"version diff",
 		);
 		if (!/method/.test(diffText) || !/POST|PATCH/.test(diffText)) throw new Error("Compare does not show the method change: " + diffText.slice(0, 200));
 		pass("8. Alex opens v1 → v2 compare", diffText.slice(0, 90));
 		await alex.escape();
-		await alex.waitFor('document.querySelector(".versions-list") === null', "versions closed");
+		await alex.waitFor('document.querySelector("[data-testid=versions-list]") === null', "versions closed");
 
 		// Alex starts editing locally: expand the collection, open a request tab, dirty the URL.
-		await alex.evaluate(`(() => {
-			const row = [...document.querySelectorAll(".tree-row")].find((n) => n.textContent.includes(${JSON.stringify(collectionName.name)}) && n.querySelector(".tree-label"));
-			if (!row) return false;
-			row.querySelector(".tree-label").click();
-			return true;
-		})()`);
-		await alex.waitFor('document.querySelectorAll(".tree-row").length > 3', "collection expanded");
-		await alex.evaluate(`(() => {
-			const row = [...document.querySelectorAll(".tree-row")].find((node) => /GET|POST|PATCH|DELETE/.test(node.textContent) && node.querySelector(".tree-label"));
-			if (!row) return false;
-			row.querySelector(".tree-label").click();
-			return true;
-		})()`);
-		await alex.waitFor('document.querySelector(\'[aria-label="Request URL"]\') !== null', "request builder");
+		await openFirstRequestOf(alex, collectionName.name);
 		const seededUrl = await alex.evaluate(`document.querySelector('[aria-label="Request URL"]').value`);
 		await alex.setInput('[aria-label="Request URL"]', `${seededUrl}?live=1`);
 		await alex.waitFor('document.querySelector(\'[aria-label="Unsaved changes"]\') !== null', "dirty draft");
@@ -492,16 +531,16 @@ await (async () => {
 		if (!draftUrl.includes("?live=1")) throw new Error("Alex's dirty draft was overwritten by the remote save");
 		pass("11. Alex's dirty draft is NOT overwritten");
 
-		await alex.waitFor('document.querySelector(".remote-change-banner") !== null', "remote banner", 30000);
-		const bannerText = await alex.evaluate(`document.querySelector(".remote-change-banner")?.textContent.replace(/\\s+/g, " ").trim() || ""`);
+		await alex.waitFor('document.querySelector("[data-testid=remote-change-banner]") !== null', "remote banner", 30000);
+		const bannerText = await alex.evaluate(`document.querySelector("[data-testid=remote-change-banner]")?.textContent.replace(/\\s+/g, " ").trim() || ""`);
 		if (!/Jordan/.test(bannerText) || !/v3/.test(bannerText)) throw new Error("Banner misattributes the remote change: " + bannerText);
 		pass("12. Alex sees the remote-v3 banner", bannerText.slice(0, 90));
 
-		await alex.clickText("Compare", ".remote-change-banner");
-		await alex.waitFor('document.querySelector(".versions-list") !== null', "banner compare dialog");
+		await alex.clickText("Compare", "[data-testid=remote-change-banner]");
+		await alex.waitFor('document.querySelector("[data-testid=versions-list]") !== null', "banner compare dialog");
 		pass("13. Alex chooses Compare from the banner");
 		await alex.escape();
-		await alex.waitFor('document.querySelector(".versions-list") === null', "compare closed");
+		await alex.waitFor('document.querySelector("[data-testid=versions-list]") === null', "compare closed");
 
 		// Stale save meets the attributed 409 through the real Save button.
 		await alex.evaluate(`(() => {
@@ -513,38 +552,42 @@ await (async () => {
 		await alex.waitFor('document.body.textContent.includes("Collection changed")', "conflict dialog", 30000);
 		pass("14. Stale Alex save → attributed 409");
 
-		await alex.clickText("Reload", ".confirmation-dialog");
+		// The conflict dialog's button is now "Reload collection".
+		await alex.retry(
+			() =>
+				alex.evaluate(`(() => {
+					const button = [...document.querySelectorAll("dialog[open] button")].find((b) => !b.disabled && b.textContent.trim() === "Reload collection");
+					if (!button) return false;
+					button.click();
+					return true;
+				})()`),
+			"conflict Reload collection",
+		);
 		await alex.waitFor('document.querySelector(\'[aria-label="Unsaved changes"]\') === null', "draft reconciled", 30000);
 		pass("15. Alex reloads");
 
 		// Restore v1 through the versions dialog.
+		await openVersions(alex, collectionName.name);
+		await selectVersion(alex, 1);
+		await alex.waitFor('[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent.trim() === "Restore v1")', "restore button");
 		await alex.evaluate(`(() => {
-			const row = [...document.querySelectorAll(".tree-row")].find((n) => n.textContent.includes(${JSON.stringify(collectionName.name)}) && n.querySelector('[aria-haspopup="menu"]'));
-			if (!row) return false;
-			row.querySelector('[aria-haspopup="menu"]').click();
-			return true;
-		})()`);
-		await alex.waitFor('[...document.querySelectorAll(".menu [role=menuitem]")].some((n) => n.textContent.includes("Versions"))', "versions menu item again");
-		await alex.evaluate(`(() => {
-			const item = [...document.querySelectorAll(".menu [role=menuitem]")].find((n) => n.textContent.includes("Versions"));
-			if (!item) return false;
-			item.click();
-			return true;
-		})()`);
-		await alex.waitFor('document.querySelector(".versions-list") !== null', "versions dialog again");
-		await alex.evaluate(`(() => {
-			const row = [...document.querySelectorAll(".versions-row")].find((n) => n.textContent.includes("v1"));
-			if (!row) return false;
-			row.click();
-			return true;
-		})()`);
-		await alex.waitFor('[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Restore v1"))', "restore button");
-		await alex.evaluate(`(() => {
-			const button = [...document.querySelectorAll("button")].find((b) => b.textContent.includes("Restore v1"));
+			const button = [...document.querySelectorAll("dialog[open] button")].find((b) => b.textContent.trim() === "Restore v1");
 			if (!button || button.disabled) return false;
 			button.click();
 			return true;
 		})()`);
+		// The redesign asks for confirmation; its confirm button is also "Restore v1".
+		await alex.retry(
+			() =>
+				alex.evaluate(`(() => {
+					const dialog = [...document.querySelectorAll("dialog[open]")].find((d) => d.textContent.includes("Restore v1?"));
+					const confirm = dialog && [...dialog.querySelectorAll("button")].find((b) => b.textContent.trim() === "Restore v1" && !b.disabled);
+					if (!confirm) return false;
+					confirm.click();
+					return true;
+				})()`),
+			"restore confirmation",
+		);
 		await alex.waitFor(`(${toastText}).includes("Restored as v")`, "restore toast", 30000);
 		const afterRestore = await alex.evaluate(apiBase(`
 			const rows = (await (await fetch(base + "/collections/${collectionName.id}/versions", { headers })).json()).data;
@@ -572,21 +615,8 @@ await (async () => {
 		`));
 		if (demoted !== 200) throw new Error("Demoting Jordan failed with status " + demoted);
 		// Open a request tab so the Save control exists, then prove it is disabled.
-		await jordan.evaluate(`(() => {
-			const label = [...document.querySelectorAll(".tree .tree-label")].find((n) => n.textContent.includes(${JSON.stringify(collectionName.name)}));
-			if (!label) return false;
-			label.click();
-			return true;
-		})()`);
-		await jordan.waitFor('document.querySelectorAll(".tree-row").length > 3', "jordan tree expanded");
-		await jordan.evaluate(`(() => {
-			const row = [...document.querySelectorAll(".tree-row")].find((node) => /GET|POST|PATCH|DELETE/.test(node.textContent) && node.querySelector(".tree-label"));
-			if (!row) return false;
-			row.querySelector(".tree-label").click();
-			return true;
-		})()`);
-		await jordan.waitFor('document.querySelector(\'[aria-label="Request URL"]\') !== null', "jordan request view");
-		await jordan.waitFor('document.querySelector(".workspace-readonly-banner") !== null', "jordan read-only banner");
+		await openFirstRequestOf(jordan, collectionName.name);
+		await jordan.waitFor('document.querySelector("[data-testid=workspace-readonly]") !== null', "jordan read-only banner");
 		const saveState = await jordan.evaluate(`(() => {
 			const buttons = [...document.querySelectorAll("button")].map((b) => ({ text: b.textContent.trim().slice(0, 40), disabled: b.disabled, title: b.getAttribute("title") || "" }));
 			const saveLike = buttons.filter((b) => /save/i.test(b.text));
@@ -687,7 +717,7 @@ await (async () => {
 			return rows.length;
 		`));
 		await alex.reload();
-		await alex.waitFor('document.querySelector(".app-shell") !== null', "app after reload");
+		await alex.waitFor('document.querySelector("[data-testid=app-shell]") !== null', "app after reload");
 		const afterReload = await alex.evaluate(apiBase(`
 			const rows = (await (await fetch(base + "/collections/${collectionName.id}/versions", { headers })).json()).data;
 			return rows.length;
@@ -696,15 +726,7 @@ await (async () => {
 		pass("27. Reconnect reloads canonical state with no duplicate mutations");
 
 		// Responsive + themes on the new surfaces.
-		await alex.evaluate(`(() => {
-			const row = [...document.querySelectorAll(".tree-row")].find((n) => n.textContent.includes(${JSON.stringify(collectionName.name)}) && n.querySelector('[aria-haspopup="menu"]'));
-			if (!row) return false;
-			row.querySelector('[aria-haspopup="menu"]').click();
-			return true;
-		})()`);
-		await alex.waitFor('[...document.querySelectorAll(".menu [role=menuitem]")].some((n) => n.textContent.includes("Versions"))', "versions menu");
-		await alex.evaluate(`[...document.querySelectorAll(".menu [role=menuitem]")].find((n) => n.textContent.includes("Versions")).click()`);
-		await alex.waitFor('document.querySelector(".versions-list") !== null', "versions dialog responsive");
+		await openVersions(alex, collectionName.name);
 		for (const width of [375, 1440]) {
 			await alex.viewport(width);
 			const overflow = await alex.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth");
@@ -714,14 +736,14 @@ await (async () => {
 		for (const theme of ["light", "dark"]) {
 			const current = await alex.evaluate('document.documentElement.dataset.theme || "dark"');
 			if (current !== theme) {
-				await alex.click('[aria-label^="Switch to "]', `${theme} toggle`);
+				await alex.click("[data-testid=theme-toggle]", `${theme} toggle`);
 				await sleep(300);
 			}
 			await alex.retry(() => alex.evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`), `${theme} theme`);
 		}
 		pass("28. Versions UI holds at 375/1440 in light and dark");
 		await alex.escape();
-		await alex.waitFor('document.querySelector(".versions-list") === null', "versions closed by Escape");
+		await alex.waitFor('document.querySelector("[data-testid=versions-list]") === null', "versions closed by Escape");
 
 		if (alex.errors.length || jordan.errors.length) {
 			throw new Error(`Browser exceptions: alex=[${alex.errors.join(" | ")}] jordan=[${jordan.errors.join(" | ")}]`);

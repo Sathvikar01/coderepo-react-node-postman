@@ -1,7 +1,36 @@
-import { ConfirmationDialog } from "../../shared/components/ConfirmationDialog.jsx";
+import { Button, ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogHeader, Notice } from "../../shared/ui/index.js";
 import { CollectionSettingsDialog, NewCollectionDialog, RenameDialog, SaveRequestDialog } from "../collections/CollectionDialogs.jsx";
 import { CodeSnippetDialog } from "../export/CodeSnippetDialog.jsx";
 import { ImportCurlDialog } from "../import/ImportCurlDialog.jsx";
+
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** Collection changed under an open draft: never overwrite; reload or save a copy. */
+function ConflictDialog({ busy, error, onClose, onReload, onSaveCopy }) {
+	return (
+		<Dialog size="sm" onClose={() => !busy && onClose()}>
+			<DialogHeader title="Collection changed" />
+			<DialogBody>
+				<div className="stack">
+					<p>Someone saved this collection after you opened it. Your draft is safe and was not saved.</p>
+					<p className="muted">Reload the latest revision to keep editing, or save your draft as a new request.</p>
+					{error && <Notice tone="fail">{error}</Notice>}
+				</div>
+			</DialogBody>
+			<DialogFooter>
+				<Button disabled={busy} onClick={onClose}>
+					Cancel
+				</Button>
+				<Button disabled={busy} onClick={onReload}>
+					Reload collection
+				</Button>
+				<Button autoFocus pending={busy} variant="primary" onClick={onSaveCopy}>
+					Save as a copy
+				</Button>
+			</DialogFooter>
+		</Dialog>
+	);
+}
 
 // Renders whichever workspace dialog is currently open. All state and side effects stay
 // with the caller; this component only maps dialog.kind to the right surface.
@@ -49,15 +78,21 @@ export function WorkspaceDialogs({ actions, collectionAuth = null, collections, 
 	}
 
 	if (dialog.kind === "delete-collection") {
+		const count = dialog.collection.requests?.length ?? 0;
 		return (
-			<ConfirmationDialog
-				busy={busy}
+			<ConfirmDialog
 				confirmLabel="Delete collection"
-				message={`Delete "${dialog.collection.name}" and its ${dialog.collection.requests?.length ?? 0} saved request(s)? History entries are kept because they store their own snapshots.`}
+				error={dialogError || null}
+				pending={busy}
+				title={`Delete “${dialog.collection.name}”?`}
 				onCancel={onClose}
 				onConfirm={() => actions.deleteCollection(dialog.collection)}
-				title="Delete collection"
-			/>
+			>
+				<p>
+					This deletes the collection and its {plural(count, "saved request")}. History entries stay, because each one keeps its own
+					snapshot.
+				</p>
+			</ConfirmDialog>
 		);
 	}
 
@@ -131,86 +166,66 @@ export function WorkspaceDialogs({ actions, collectionAuth = null, collections, 
 	if (dialog.kind === "conflict") {
 		const collection = collections.find((item) => item._id === dialog.collectionId) ?? dialog.collection;
 		return (
-			<ConfirmationDialog
+			<ConflictDialog
 				busy={busy}
-				confirmLabel="Save as a copy"
-				message="This collection changed since it was loaded. Reload the latest revision to continue editing, or save your draft as a new request."
-				onCancel={onClose}
-				onConfirm={() => actions.saveAsCopy(dialog.tabId)}
-				title="Collection changed"
 				error={dialogError}
-				extraFooter={
-					<button className="text-button" type="button" onClick={() => actions.reloadCollection(collection._id, dialog.tabId)}>
-						Reload
-					</button>
-				}
+				onClose={onClose}
+				onReload={() => actions.reloadCollection(collection._id, dialog.tabId)}
+				onSaveCopy={() => actions.saveAsCopy(dialog.tabId)}
 			/>
 		);
 	}
 
-
 	if (dialog.kind === "delete-folder") {
 		return (
-			<ConfirmationDialog
-				busy={busy}
+			<ConfirmDialog
 				confirmLabel="Delete folder"
-				message={dialog.message}
+				error={dialogError || null}
+				pending={busy}
+				title={`Delete “${dialog.folder.name}”?`}
 				onCancel={onClose}
 				onConfirm={() => actions.deleteFolder(dialog.collection, dialog.folder.id)}
-				title="Delete folder"
-			/>
+			>
+				<p>{dialog.message}</p>
+			</ConfirmDialog>
 		);
 	}
 
 	if (dialog.kind === "close-tab") {
 		return (
-			<ConfirmationDialog
-				busy={false}
-				confirmLabel="Discard and close"
-				message={dialog.message}
-				onCancel={onClose}
-				onConfirm={() => actions.discardTab(dialog.tabId)}
-				title={dialog.title}
-			/>
+			<ConfirmDialog confirmLabel="Discard and close" title={dialog.title} onCancel={onClose} onConfirm={() => actions.discardTab(dialog.tabId)}>
+				<p>{dialog.message}</p>
+			</ConfirmDialog>
 		);
 	}
 
 	if (dialog.kind === "switch-profile") {
 		return (
-			<ConfirmationDialog
-				busy={false}
-				confirmLabel="Switch profile"
-				message="Switching profiles closes every open request tab and cancels active sends. Unsaved changes are discarded."
-				onCancel={onClose}
-				onConfirm={() => actions.confirmProfileSwitch()}
-				title="Switch profile"
-			/>
+			<ConfirmDialog confirmLabel="Switch profile" title="Switch profile?" onCancel={onClose} onConfirm={() => actions.confirmProfileSwitch()}>
+				<p>Switching profiles closes every open request tab and cancels active sends. Unsaved changes are discarded.</p>
+			</ConfirmDialog>
 		);
 	}
 
 	if (dialog.kind === "switch-workspace") {
 		return (
-			<ConfirmationDialog
-				busy={false}
-				confirmLabel="Switch workspace"
-				message="Switching workspaces closes every open request tab and cancels active sends. Unsaved changes are discarded. Each workspace keeps its own collections and environments."
-				onCancel={onClose}
-				onConfirm={() => actions.confirmWorkspaceSwitch()}
-				title="Switch workspace"
-			/>
+			<ConfirmDialog confirmLabel="Switch workspace" title="Switch workspace?" onCancel={onClose} onConfirm={() => actions.confirmWorkspaceSwitch()}>
+				<p>
+					Switching workspaces closes every open request tab and cancels active sends. Unsaved changes are discarded. Each workspace keeps
+					its own collections and environments.
+				</p>
+			</ConfirmDialog>
 		);
 	}
 
 	if (dialog.kind === "clear-history") {
 		return (
-			<ConfirmationDialog
-				busy={busy}
-				confirmLabel="Clear history"
-				message="Visible history entries are hidden and their stored bodies removed. Execution receipts stay until they expire so duplicates are never re-sent."
-				onCancel={onClose}
-				onConfirm={() => actions.clearHistory()}
-				title="Clear history"
-			/>
+			<ConfirmDialog confirmLabel="Clear history" pending={busy} title="Clear history?" onCancel={onClose} onConfirm={() => actions.clearHistory()}>
+				<p>
+					Visible history entries are hidden and their stored bodies removed. Execution receipts stay until they expire, so duplicates are
+					never sent again.
+				</p>
+			</ConfirmDialog>
 		);
 	}
 

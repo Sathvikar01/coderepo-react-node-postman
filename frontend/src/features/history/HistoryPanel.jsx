@@ -1,20 +1,68 @@
 import { useEffect, useRef, useState } from "react";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
+import {
+	BookmarkPlus,
+	Eye,
+	FilePlus2,
+	GitCompare,
+	HelpCircle,
+	History,
+	ListFilter,
+	RotateCw,
+	ScrollText,
+	SearchCheck,
+	Trash2,
+	X,
+} from "lucide-react";
+import {
+	Badge,
+	Button,
+	EmptyState,
+	IconButton,
+	Menu,
+	MethodTag,
+	Notice,
+	SearchInput,
+	Select,
+	Skeleton,
+	statusTone,
+} from "../../shared/ui/index.js";
 import { OUTCOME_LABELS, relativeTime } from "../../shared/utils/format.js";
 import { canInvestigateHistoryItem } from "../execution-intelligence/investigation-model.js";
 import { historyApi } from "./history.api.js";
 import { historyEmptyMessage } from "./history-view.js";
 
-const OUTCOME_STYLE = {
-	response: "response",
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+
+const OUTCOME_TONE = {
+	response: null,
 	cancelled: "neutral",
 	interrupted: "neutral",
-	validation_error: "warning",
-	timeout: "warning",
-	size_limit: "warning",
-	network_error: "error",
-	decode_error: "error",
+	validation_error: "warn",
+	timeout: "warn",
+	size_limit: "warn",
+	network_error: "fail",
+	decode_error: "fail",
 };
+
+/** Path and query of a display URL; the URL itself when it does not parse (for example with variables). */
+function pathOf(displayUrl) {
+	if (!displayUrl) return "";
+	try {
+		const url = new URL(displayUrl);
+		return `${url.pathname}${url.search}`;
+	} catch {
+		return displayUrl;
+	}
+}
+
+/** Status code when one was received, otherwise the outcome word. */
+function RowStatus({ item }) {
+	if (item.statusCode) {
+		return <span className={`history__status history__status--${statusTone(item.statusCode)} num`}>{item.statusCode}</span>;
+	}
+	const tone = OUTCOME_TONE[item.outcome] ?? "neutral";
+	return <span className={`history__status history__status--${tone}`}>{OUTCOME_LABELS[item.outcome] ?? item.outcome ?? "No status"}</span>;
+}
 
 export function HistoryPanel({ compareBaseId, onAnalyze, onCompare, onDelete, onInvestigate, onOpen, onResend, onSaveAs, onWhy, onClear, refreshToken }) {
 	const [items, setItems] = useState([]);
@@ -22,6 +70,7 @@ export function HistoryPanel({ compareBaseId, onAnalyze, onCompare, onDelete, on
 	const [query, setQuery] = useState("");
 	const [method, setMethod] = useState("");
 	const [outcome, setOutcome] = useState("");
+	const [filtersOpen, setFiltersOpen] = useState(false);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
 	const searchTimer = useRef(null);
@@ -64,147 +113,176 @@ export function HistoryPanel({ compareBaseId, onAnalyze, onCompare, onDelete, on
 		return () => clearTimeout(searchTimer.current);
 	}, [query, method, outcome, refreshToken]);
 
-	const emptyMessage = historyEmptyMessage({
-		error,
-		filtered: Boolean(query || method || outcome),
-		itemCount: items.length,
-		loading,
-	});
+	const filtered = Boolean(query || method || outcome);
+	const activeFilters = (method ? 1 : 0) + (outcome ? 1 : 0);
+	const showFilters = filtersOpen || activeFilters > 0;
+	const emptyMessage = historyEmptyMessage({ error, filtered, itemCount: items.length, loading });
+	const baseItem = compareBaseId ? items.find((item) => item.executionId === compareBaseId) : null;
+
+	const menuItems = (item) => {
+		const id = item.executionId;
+		const isBase = compareBaseId === id;
+		const compareLabel = isBase ? "Clear compare base" : compareBaseId ? "Compare with base" : "Set as compare base";
+		return [
+			{ label: "Inspect response", icon: Eye, onSelect: () => onOpen(id) },
+			{ label: "Open as new request", icon: FilePlus2, onSelect: () => onOpen(id, { reopen: true }) },
+			{ label: "Resend", icon: RotateCw, onSelect: () => onResend(id) },
+			{ label: "Save as request", icon: BookmarkPlus, onSelect: () => onSaveAs(id) },
+			{ separator: true },
+			{ label: compareLabel, icon: isBase ? X : GitCompare, onSelect: () => onCompare(id) },
+			{ label: "Open passport", icon: ScrollText, onSelect: () => onAnalyze(id) },
+			...(onWhy ? [{ label: "Why?", icon: HelpCircle, onSelect: () => onWhy(id) }] : []),
+			...(onInvestigate && canInvestigateHistoryItem(item)
+				? [{ label: "Investigate failure", icon: SearchCheck, onSelect: () => onInvestigate(id) }]
+				: []),
+			{ separator: true },
+			{ label: "Delete from history", icon: Trash2, tone: "danger", onSelect: () => onDelete(id) },
+		];
+	};
 
 	return (
-		<div className="sidebar-panel">
-			<div className="sidebar-section-label">
-				<span>History</span>
-				<button
-					aria-label="Clear history"
-					className="icon-button small"
-					title="Clear visible history"
-					type="button"
-					onClick={onClear}
-				>
-					<MaterialIcon size={18}>delete</MaterialIcon>
-				</button>
+		<div className="navpanel history">
+			<div className="navpanel__header">
+				<h2 className="navpanel__title">History</h2>
+				{items.length > 0 && (
+					<Badge className="num" data-testid="history-count" title={cursor ? "Loaded so far. More are available." : "Sends shown"}>
+						{items.length}
+						{cursor ? "+" : ""}
+					</Badge>
+				)}
+				<div className="navpanel__actions">
+					<IconButton
+						aria-expanded={showFilters}
+						icon={ListFilter}
+						label={activeFilters ? `Filters (${activeFilters} on)` : "Filters"}
+						size="sm"
+						variant={activeFilters ? "secondary" : "ghost"}
+						onClick={() => setFiltersOpen((current) => !current)}
+					/>
+					<IconButton disabled={!filtered && !loading && items.length === 0} icon={Trash2} label="Clear history" size="sm" onClick={onClear} />
+				</div>
 			</div>
-			<div className="sidebar-search">
-				<MaterialIcon size={18}>search</MaterialIcon>
-				<input
-					aria-label="Search history"
+			<div className="navpanel__tools">
+				<SearchInput
+					label="Search history"
 					maxLength={120}
 					placeholder="Search name or URL"
-					type="search"
 					value={query}
 					onChange={(event) => setQuery(event.target.value)}
 				/>
-			</div>
-			<div className="field-row" style={{ gap: 8 }}>
-				<select
-					aria-label="Filter by method"
-					className="url-input history-filter"
-					style={{ height: 34 }}
-					value={method}
-					onChange={(event) => setMethod(event.target.value)}
-				>
-					<option value="">All methods</option>
-					{["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map((item) => (
-						<option key={item} value={item}>
-							{item}
-						</option>
-					))}
-				</select>
-				<select
-					aria-label="Filter by outcome"
-					className="url-input history-filter"
-					style={{ height: 34 }}
-					value={outcome}
-					onChange={(event) => setOutcome(event.target.value)}
-				>
-					<option value="">All outcomes</option>
-					{Object.entries(OUTCOME_LABELS).map(([value, label]) => (
-						<option key={value} value={value}>
-							{label}
-						</option>
-					))}
-				</select>
-			</div>
-			{error && (
-				<p className="dialog-error" role="alert">
-					{error}
-				</p>
-			)}
-			<div className="sidebar-scroll">
-				{emptyMessage && (
-					<p className="kv-empty" role="status">
-						{emptyMessage}
-					</p>
+				{showFilters && (
+					<div className="history__filters">
+						<Select aria-label="Filter by method" size="sm" value={method} onChange={(event) => setMethod(event.target.value)}>
+							<option value="">All methods</option>
+							{METHODS.map((item) => (
+								<option key={item} value={item}>
+									{item}
+								</option>
+							))}
+						</Select>
+						<Select aria-label="Filter by outcome" size="sm" value={outcome} onChange={(event) => setOutcome(event.target.value)}>
+							<option value="">All outcomes</option>
+							{Object.entries(OUTCOME_LABELS).map(([value, label]) => (
+								<option key={value} value={value}>
+									{label}
+								</option>
+							))}
+						</Select>
+						{activeFilters > 0 && (
+							<Button
+								size="sm"
+								variant="ghost"
+								onClick={() => {
+									setMethod("");
+									setOutcome("");
+								}}
+							>
+								Reset filters
+							</Button>
+						)}
+					</div>
 				)}
-				<div className="history-list">
-					{items.map((item) => (
-						<div className={`history-item ${compareBaseId === item.executionId ? "active" : ""}`} key={item.executionId}>
-							<div className="history-item-top">
-								<span className={`method-tag ${(item.method || "").toLowerCase()}`}>{item.method ?? "?"}</span>
-								<span className="history-item-title">{item.name ?? "Untitled"}</span>
-								<span className={`outcome-chip ${OUTCOME_STYLE[item.outcome] ?? "neutral"}`}>
-									{OUTCOME_LABELS[item.outcome] ?? item.outcome}
-								</span>
-							</div>
-							<div className="history-item-url">{item.displayUrl ?? "—"}</div>
-							<div className="history-item-meta">
-								<span>{item.statusCode ?? "—"}</span>
-								<span>{item.durationMs ? `${Math.round(item.durationMs)} ms` : "—"}</span>
-								<span>{relativeTime(item.startedAt)}</span>
-							</div>
-							<div className="history-item-meta history-item-actions">
-								<button className="text-button" type="button" onClick={() => onAnalyze(item.executionId)}>
-									Passport
-								</button>
-								{onWhy && (
-									<button className="text-button" type="button" onClick={() => onWhy(item.executionId)}>
-										Why?
-									</button>
-								)}
-								<button className="text-button" type="button" onClick={() => onCompare(item.executionId)}>
-									{compareBaseId === item.executionId ? "Selected" : "Compare"}
-								</button>
-								{onInvestigate && canInvestigateHistoryItem(item) && (
-									<button className="text-button" type="button" onClick={() => onInvestigate(item.executionId)}>
-										Investigate failure
-									</button>
-								)}
-								<button className="text-button" type="button" onClick={() => onOpen(item.executionId)}>
-									Inspect
-								</button>
-								<button className="text-button" type="button" onClick={() => onOpen(item.executionId, { reopen: true })}>
-									Reopen
-								</button>
-								<button className="text-button" type="button" onClick={() => onResend(item.executionId)}>
-									Resend
-								</button>
-								<button className="text-button" type="button" onClick={() => onSaveAs(item.executionId)}>
-									Save as
-								</button>
-								<button className="text-button danger-button" type="button" onClick={() => onDelete(item.executionId)}>
-									Delete
-								</button>
-							</div>
-						</div>
-					))}
+			</div>
+			{compareBaseId && (
+				<div className="history__compare" role="status">
+					<GitCompare aria-hidden="true" className="history__compare-icon" size={14} strokeWidth={1.75} />
+					<p className="history__compare-text">
+						<span className="history__compare-title">Compare base selected</span>
+						<span className="history__compare-hint">
+							{baseItem ? `${baseItem.method ?? ""} ${baseItem.name ?? pathOf(baseItem.displayUrl)}`.trim() : "Base is not in this list."} Choose
+							Compare with base on another send.
+						</span>
+					</p>
+					<IconButton icon={X} label="Clear compare base" size="sm" onClick={() => onCompare(compareBaseId)} />
 				</div>
-				{cursor && (
-					<button
-						className="text-button"
-						disabled={loading}
-						type="button"
-						onClick={() => load({ append: true, nextCursor: cursor })}
+			)}
+			<div className="navpanel__body" aria-busy={loading || undefined}>
+				{error && (
+					<Notice
+						action={
+							<Button size="sm" variant="ghost" onClick={() => load()}>
+								Try again
+							</Button>
+						}
+						title="History did not load"
+						tone="fail"
 					>
-						{loading ? "Loading…" : "Load more"}
-					</button>
+						{error}
+					</Notice>
+				)}
+				{loading && items.length === 0 && !error ? (
+					<Skeleton label="Loading history" lines={6} />
+				) : (
+					emptyMessage && (
+						<div role="status">
+							<EmptyState icon={filtered ? ListFilter : History} size="sm" title={filtered ? "No matches" : "No history yet"}>
+								{emptyMessage}
+							</EmptyState>
+						</div>
+					)
 				)}
 				{items.length > 0 && (
-					<p className="field-hint">
-						Results are retained for 7 days. Bodies are trimmed to the newest 200 completed sends per profile.
-					</p>
+					<ul className="history__list">
+						{items.map((item) => {
+							const isBase = compareBaseId === item.executionId;
+							const path = pathOf(item.displayUrl);
+							const title = item.name || path || "Untitled";
+							return (
+								<li className={`navrow history__row${isBase ? " is-selected" : ""}`} data-testid="history-item" key={item.executionId}>
+									<button
+										className="navrow__main history__main"
+										title={item.displayUrl ?? undefined}
+										type="button"
+										onClick={() => onOpen(item.executionId)}
+									>
+										<MethodTag className="history__method" method={item.method ?? "?"} />
+										<span className="history__text">
+											<span className="navrow__title history__title">{title}</span>
+											{item.name && path && <span className="history__path">{path}</span>}
+										</span>
+										<span className="history__meta">
+											{isBase && <Badge tone="info">Base</Badge>}
+											<RowStatus item={item} />
+											<span className="history__time">{relativeTime(item.startedAt)}</span>
+										</span>
+									</button>
+									<span className="navrow__actions">
+										<Menu items={menuItems(item)} label={`Actions for ${title}`} size="sm" />
+									</span>
+								</li>
+							);
+						})}
+					</ul>
+				)}
+				{cursor && (
+					<Button className="history__more" pending={loading} size="sm" variant="ghost" onClick={() => load({ append: true, nextCursor: cursor })}>
+						Load more
+					</Button>
 				)}
 			</div>
+			{items.length > 0 && (
+				<p className="navpanel__footer">History keeps results for 7 days. Bodies are trimmed to the newest 200 completed sends per profile.</p>
+			)}
 		</div>
 	);
 }

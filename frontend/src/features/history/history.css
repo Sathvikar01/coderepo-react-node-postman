@@ -1,0 +1,128 @@
+/* history: navigator history panel */
+
+.history__filters {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	width: 100%;
+}
+
+.history__filters > .select {
+	flex: 1 1 110px;
+	min-width: 0;
+}
+
+.history__compare {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	margin: 0 var(--space-3) var(--space-2);
+	padding: var(--space-2) var(--space-1) var(--space-2) var(--space-3);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-control);
+	background: var(--signal-soft);
+	color: var(--ink);
+	font-size: var(--text-sm);
+}
+
+.history__compare-icon {
+	flex-shrink: 0;
+	margin-top: 3px;
+	color: var(--signal-ink);
+}
+
+.history__compare-text {
+	display: grid;
+	flex: 1;
+	gap: 2px;
+	min-width: 0;
+}
+
+.history__compare-title {
+	font-weight: var(--weight-semibold);
+}
+
+.history__compare-hint {
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+	overflow-wrap: anywhere;
+}
+
+.history__list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.history__main {
+	padding: var(--space-1) 0;
+}
+
+.history__method {
+	flex-shrink: 0;
+	min-width: 4ch;
+	font-size: var(--text-xs);
+}
+
+.history__text {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+}
+
+.history__title {
+	display: block;
+}
+
+.history__path {
+	overflow: hidden;
+	color: var(--ink-soft);
+	font-family: var(--font-code);
+	font-size: var(--text-xs);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.history__meta {
+	display: grid;
+	flex-shrink: 0;
+	justify-items: end;
+	gap: 1px;
+	font-size: var(--text-xs);
+}
+
+.history__status {
+	font-weight: var(--weight-semibold);
+	white-space: nowrap;
+}
+
+.history__status--ok {
+	color: var(--ok);
+}
+
+.history__status--info {
+	color: var(--signal-ink);
+}
+
+.history__status--warn {
+	color: var(--warn);
+}
+
+.history__status--fail {
+	color: var(--fail);
+}
+
+.history__status--neutral {
+	color: var(--ink-soft);
+}
+
+.history__time {
+	color: var(--ink-soft);
+	white-space: nowrap;
+}
+
+.history__more {
+	width: 100%;
+	margin-top: var(--space-2);
+}

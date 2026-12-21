@@ -1,6 +1,18 @@
 import { useMemo, useState } from "react";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
-import { Modal } from "../../shared/components/Modal.jsx";
+import { FileInput, Terminal } from "lucide-react";
+import {
+	Button,
+	CodeBlock,
+	Dialog,
+	DialogBody,
+	DialogFooter,
+	DialogHeader,
+	Field,
+	Kbd,
+	MethodTag,
+	Notice,
+	TextArea,
+} from "../../shared/ui/index.js";
 import { requestToolsApi } from "../request-tools/request-tools.api.js";
 import { parseCurl } from "./curl-parser.js";
 
@@ -8,13 +20,83 @@ const PLACEHOLDER = `curl -X POST http://127.0.0.1:8000/demo/v1/echo \\
   -H 'Content-Type: application/json' \\
   -d '{"name":"Ada"}'`;
 
-const byteLength = (text) => new TextEncoder().encode(text).length;
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
+const byteLength = (text) => new TextEncoder().encode(text ?? "").length;
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 function bodySummary(body) {
-	if (body.mode === "json") return `JSON · ${byteLength(body.text)} bytes`;
-	if (body.mode === "text") return `${body.contentType} · ${byteLength(body.text)} bytes`;
-	if (body.mode === "urlencoded") return `Form URL encoded · ${body.rows?.length ?? 0} row(s)`;
+	if (body.mode === "json") return `JSON, ${plural(byteLength(body.text), "byte")}`;
+	if (body.mode === "text") return `${body.contentType}, ${plural(byteLength(body.text), "byte")}`;
+	if (body.mode === "urlencoded") return `Form URL encoded, ${plural(body.rows?.length ?? 0, "field")}`;
 	return "None";
+}
+
+function bodyText(body) {
+	if (body.mode === "urlencoded") return (body.rows ?? []).map((row) => `${row.key}=${row.value}`).join("\n");
+	return body.text ?? "";
+}
+
+function IssueList({ issues }) {
+	if (issues.length === 1) return issues[0].message;
+	return (
+		<ul className="imp__issues">
+			{issues.map((issue, index) => (
+				<li key={`${issue.code}-${index}`}>{issue.message}</li>
+			))}
+		</ul>
+	);
+}
+
+function Preview({ parsed }) {
+	const request = parsed.request;
+	return (
+		<div className="imp__preview-body">
+			<p className="imp__line">
+				<MethodTag method={request.method} />
+				<code className="imp__url">{request.urlTemplate}</code>
+			</p>
+			<dl className="facts">
+				<dt>Headers</dt>
+				<dd className="num">{request.headers.length}</dd>
+				<dt>Body</dt>
+				<dd>{bodySummary(request.body)}</dd>
+				<dt>Auth</dt>
+				<dd>{parsed.authOverride ? "Basic, send-only credentials" : "None"}</dd>
+				<dt>Timeout</dt>
+				<dd className="num">{request.settings.timeoutMs} ms</dd>
+			</dl>
+			{request.headers.length > 0 && (
+				<div className="table-wrap">
+					<table className="table imp__headers">
+						<caption className="sr-only">Parsed headers</caption>
+						<thead>
+							<tr>
+								<th scope="col">Header</th>
+								<th scope="col">Value</th>
+							</tr>
+						</thead>
+						<tbody>
+							{request.headers.map((header, index) => (
+								<tr key={`${header.key}-${index}`}>
+									<td>
+										<code>{header.key}</code>
+									</td>
+									<td>
+										<code>{header.value || "(empty)"}</code>
+									</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			)}
+			{request.body.mode !== "none" && (
+				<CodeBlock label="Body" maxHeight="200px">
+					{bodyText(request.body)}
+				</CodeBlock>
+			)}
+		</div>
+	);
 }
 
 export function ImportCurlDialog({ onCancel, onImport }) {
@@ -26,6 +108,7 @@ export function ImportCurlDialog({ onCancel, onImport }) {
 	const errors = parsed?.errors ?? [];
 	const warnings = parsed?.warnings ?? [];
 	const request = parsed?.request ?? null;
+
 	const commitImport = async () => {
 		if (!importable || busy) return;
 		setBusy(true);
@@ -33,12 +116,12 @@ export function ImportCurlDialog({ onCancel, onImport }) {
 		try {
 			const verified = await requestToolsApi.parseCurl(text);
 			if (!verified?.ok) {
-				setServerError(verified?.errors?.[0]?.message || "The backend could not validate this cURL command.");
+				setServerError(verified?.errors?.[0]?.message || "Tracer could not validate this cURL command. Check it and try again.");
 				return;
 			}
 			onImport(verified);
 		} catch (error) {
-			setServerError(error.message || "The cURL command could not be validated.");
+			setServerError(error.message || "Tracer could not validate this cURL command. Try again.");
 		} finally {
 			setBusy(false);
 		}
@@ -47,119 +130,91 @@ export function ImportCurlDialog({ onCancel, onImport }) {
 	const status = !parsed
 		? ""
 		: parsed.ok
-			? `Parsed ${request.method} ${request.urlTemplate}. ${warnings.length} warning(s), no errors.`
-			: `${errors.length} error(s) prevent import.`;
+			? `Parsed ${request.method} ${request.urlTemplate}. ${plural(warnings.length, "warning")}, no errors.`
+			: `${plural(errors.length, "error")} prevent import.`;
 
 	return (
-		<Modal className="import-dialog-modal" label="Import a cURL command" onClose={onCancel}>
-			<section className="form-dialog import-dialog">
-				<h2>Import cURL</h2>
-				<p className="import-hint">
-					Paste a cURL command. Tracer parses it and opens the result as an unsaved draft — nothing is saved or sent by importing.
-				</p>
-				<div className="form-dialog-body">
-					<label className="import-field">
-						<span>cURL command</span>
-						<textarea
-							autoFocus
-							placeholder={PLACEHOLDER}
-							rows={6}
-							spellCheck={false}
-							value={text}
-							onChange={(event) => setText(event.target.value)}
-							onKeyDown={(event) => {
-								if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && importable) {
-									event.preventDefault();
-									commitImport();
-								}
-							}}
-						/>
-					</label>
+		<Dialog className="imp" size="lg" onClose={onCancel}>
+			<div className="imp__frame" data-testid="import-curl-dialog">
+				<DialogHeader
+					description="Tracer opens the command as an unsaved draft. Nothing is saved or sent."
+					icon={Terminal}
+					title="Import cURL"
+				/>
+				<DialogBody>
+					<div className="imp__layout">
+						<Field label="cURL command">
+							<TextArea
+								autoFocus
+								data-autofocus
+								className="imp__input"
+								code
+								placeholder={PLACEHOLDER}
+								rows={10}
+								spellCheck={false}
+								value={text}
+								onChange={(event) => {
+									setText(event.target.value);
+									setServerError("");
+								}}
+								onKeyDown={(event) => {
+									if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && importable) {
+										event.preventDefault();
+										commitImport();
+									}
+								}}
+							/>
+						</Field>
+						<section aria-labelledby="imp-preview-title" className="imp__preview">
+							<h3 className="imp__preview-title" id="imp-preview-title">
+								Preview
+							</h3>
+							{request ? (
+								<Preview parsed={parsed} />
+							) : (
+								<p className="imp__placeholder">{parsed ? "Fix the errors to see the request." : "The parsed request shows here."}</p>
+							)}
+						</section>
+					</div>
 					<p aria-live="polite" className="sr-only">
 						{status}
 					</p>
-					<div aria-label="Parsed request preview" className="import-preview" role="region">
-						{!parsed && <p className="import-empty">The parsed request appears here before you import it.</p>}
-						{request && (
-							<>
-								<div className="import-summary">
-									<span className={`method-tag ${request.method.toLowerCase()}`}>{request.method}</span>
-									<code className="import-url">{request.urlTemplate}</code>
-								</div>
-								<dl className="import-facts">
-									<div>
-										<dt>Headers</dt>
-										<dd>{request.headers.length}</dd>
-									</div>
-									<div>
-										<dt>Body</dt>
-										<dd>{bodySummary(request.body)}</dd>
-									</div>
-									<div>
-										<dt>Auth</dt>
-										<dd>{parsed.authOverride ? "Basic (send-only credentials)" : "None"}</dd>
-									</div>
-									<div>
-										<dt>Timeout</dt>
-										<dd>{request.settings.timeoutMs} ms</dd>
-									</div>
-								</dl>
-								{request.headers.length > 0 && (
-									<ul className="import-headers">
-										{request.headers.map((header, index) => (
-											<li key={`${header.key}-${index}`}>
-												<span>{header.key}</span>
-												<code>{header.value || "(empty)"}</code>
-											</li>
-										))}
-									</ul>
-								)}
-								{request.body.mode !== "none" && <pre className="import-body">{request.body.text}</pre>}
-							</>
+					<div className="imp__notes">
+						{errors.length > 0 && (
+							<Notice title="Cannot import" tone="fail">
+								<IssueList issues={errors} />
+							</Notice>
+						)}
+						{serverError && <Notice tone="fail">{serverError}</Notice>}
+						{warnings.length > 0 && (
+							<Notice tone="warn">
+								<IssueList issues={warnings} />
+							</Notice>
 						)}
 					</div>
-					{errors.length > 0 && (
-						<ul className="import-issues import-errors" role="alert">
-							{errors.map((issue, index) => (
-								<li key={`${issue.code}-${index}`}>
-									<MaterialIcon size={15}>error</MaterialIcon>
-									<span>{issue.message}</span>
-								</li>
-							))}
-						</ul>
-					)}
-					{serverError && (
-						<div className="dialog-error" role="alert">
-							{serverError}
-						</div>
-					)}
-					{warnings.length > 0 && (
-						<ul className="import-issues import-warnings">
-							{warnings.map((issue, index) => (
-								<li key={`${issue.code}-${index}`}>
-									<MaterialIcon size={15}>warning</MaterialIcon>
-									<span>{issue.message}</span>
-								</li>
-							))}
-						</ul>
-					)}
-				</div>
-				<footer>
-					<button type="button" onClick={onCancel}>
-						Cancel
-					</button>
-					<button
-						className="primary-button"
-						disabled={!importable || busy}
-						title={importable ? "Open the parsed request as an unsaved draft" : "Fix the errors above to import"}
-						type="button"
+				</DialogBody>
+				<DialogFooter
+					start={
+						<span className="imp__shortcut">
+							<Kbd>{isMac ? "⌘" : "Ctrl"}</Kbd>
+							<Kbd>Enter</Kbd>
+							<span>to open</span>
+						</span>
+					}
+				>
+					<Button onClick={onCancel}>Cancel</Button>
+					<Button
+						disabled={!importable}
+						icon={FileInput}
+						pending={busy}
+						title={importable ? "Open the parsed request as an unsaved draft" : "Paste a valid cURL command first"}
+						variant="primary"
 						onClick={commitImport}
 					>
-						<MaterialIcon size={18}>download</MaterialIcon>
-						{busy ? "Validating…" : "Import as draft"}
-					</button>
-				</footer>
-			</section>
-		</Modal>
+						Open as draft
+					</Button>
+				</DialogFooter>
+			</div>
+		</Dialog>
 	);
 }

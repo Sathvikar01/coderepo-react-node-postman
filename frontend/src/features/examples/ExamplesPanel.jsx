@@ -1,20 +1,25 @@
-import { useEffect, useRef, useState } from "react";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BookCopy, Link2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Badge, Button, EmptyState, IconButton, Menu, MethodTag, Notice, SearchInput, Skeleton, StatusCode } from "../../shared/ui/index.js";
 import { exampleApi } from "./example.api.js";
 import { describeExample } from "./example-draft.js";
 
-function statusClass(status) {
-	if (!status) return "unknown";
-	if (status < 300) return "success";
-	if (status < 400) return "redirect";
-	if (status < 500) return "warning";
-	return "danger";
+/** Groups examples by the path they match, so every endpoint shows its variants together. */
+function groupByPath(items) {
+	const groups = new Map();
+	for (const example of items) {
+		const summary = describeExample(example);
+		if (!groups.has(summary.path)) groups.set(summary.path, []);
+		groups.get(summary.path).push({ example, summary });
+	}
+	return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
 }
 
 export function ExamplesPanel({ onChanged, onCreate, onCopyMockUrl, onDelete, onEdit, refreshToken = 0 }) {
 	const [items, setItems] = useState([]);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState("");
+	const [query, setQuery] = useState("");
 	const requestId = useRef(0);
 
 	useEffect(() => {
@@ -34,66 +39,109 @@ export function ExamplesPanel({ onChanged, onCreate, onCopyMockUrl, onDelete, on
 			});
 	}, [refreshToken]);
 
+	const needle = query.trim().toLowerCase();
+	const groups = useMemo(() => {
+		const visible = needle
+			? items.filter((example) => {
+					const summary = describeExample(example);
+					return `${example.name ?? ""} ${summary.method} ${summary.path} ${summary.status}`.toLowerCase().includes(needle);
+				})
+			: items;
+		return groupByPath(visible);
+	}, [items, needle]);
+
 	return (
-		<div className="sidebar-panel">
-			<div className="sidebar-section-label">
-				<span>Examples</span>
-				<span className="sidebar-label-actions">
-					<button aria-label="Copy mock URL" className="icon-button small" type="button" onClick={onCopyMockUrl}>
-						<MaterialIcon size={18}>link</MaterialIcon>
-					</button>
-					<button aria-label="New example" className="icon-button small" type="button" onClick={onCreate}>
-						<MaterialIcon size={18}>add</MaterialIcon>
-					</button>
-				</span>
+		<div className="navpanel examples">
+			<div className="navpanel__header">
+				<h2 className="navpanel__title">Examples</h2>
+				{items.length > 0 && <Badge className="num">{items.length}</Badge>}
+				<div className="navpanel__actions">
+					<IconButton icon={Link2} label="Copy mock URL" size="sm" onClick={onCopyMockUrl} />
+					<IconButton disabled={loading} icon={RefreshCw} label="Refresh examples" size="sm" onClick={onChanged} />
+					<IconButton icon={Plus} label="New example" size="sm" onClick={onCreate} />
+				</div>
 			</div>
-			{loading && <p className="kv-empty">Loading examples.</p>}
-			{!loading && error && (
-				<p className="kv-empty" role="alert">
-					{error}
-				</p>
+			{items.length > 0 && (
+				<div className="navpanel__tools">
+					<SearchInput label="Search examples" placeholder="Search name or path" value={query} onChange={(event) => setQuery(event.target.value)} />
+				</div>
 			)}
-			{!loading && !error && items.length === 0 && (
-				<p className="kv-empty">No examples yet. Send a request, then choose Save as example to build a deterministic mock.</p>
-			)}
-			<div className="sidebar-scroll">
-				<ul className="example-list">
-					{items.map((example) => {
-						const summary = describeExample(example);
-						return (
-							<li className="example-row" key={example._id}>
-								<div className="example-row-main">
-									<span className={`method-tag ${summary.method.toLowerCase()}`}>{summary.method}</span>
-									<span className="example-row-path" title={summary.path}>
-										{summary.path}
-									</span>
-								</div>
-								<div className="example-row-meta">
-									<span className={`status-pill ${statusClass(summary.status)}`}>{summary.status}</span>
-									<span className="field-hint">
-										{example.name} · {summary.rules} rule{summary.rules === 1 ? "" : "s"} · {summary.source}
-									</span>
-								</div>
-								<div className="example-row-actions">
-									<button className="text-button" type="button" onClick={() => onEdit(example)}>
-										Edit
-									</button>
-									<button className="text-button danger" type="button" onClick={() => onDelete(example)}>
-										Delete
-									</button>
-								</div>
-							</li>
-						);
-					})}
-				</ul>
+			<div className="navpanel__body">
+				{loading && items.length === 0 ? (
+					<Skeleton label="Loading examples" lines={4} />
+				) : error ? (
+					<Notice
+						action={
+							<Button size="sm" variant="ghost" onClick={onChanged}>
+								Try again
+							</Button>
+						}
+						title="Examples did not load"
+						tone="fail"
+					>
+						{error}
+					</Notice>
+				) : items.length === 0 ? (
+					<EmptyState
+						action={
+							<Button icon={Plus} size="sm" onClick={onCreate}>
+								New example
+							</Button>
+						}
+						icon={BookCopy}
+						size="sm"
+						title="No examples yet"
+					>
+						Send a request, then choose Save as example to build a mock response.
+					</EmptyState>
+				) : groups.length === 0 ? (
+					<p className="examples__empty" role="status">
+						No examples match “{query.trim()}”.
+					</p>
+				) : (
+					groups.map(([path, entries]) => (
+						<section aria-label={`Examples for ${path}`} className="examples__group" key={path}>
+							<h3 className="examples__path" title={path}>
+								{path}
+							</h3>
+							<ul className="examples__list">
+								{entries.map(({ example, summary }) => (
+									<li className="navrow examples__row" key={example._id}>
+										<button
+											className="navrow__main"
+											title={`${summary.method} ${path}. ${summary.rules} match ${summary.rules === 1 ? "rule" : "rules"}. ${summary.source}.`}
+											type="button"
+											onClick={() => onEdit(example)}
+										>
+											<MethodTag className="examples__method" method={summary.method} />
+											<span className="navrow__title">
+												{example.name || "Untitled example"}
+											</span>
+											<span className="navrow__meta examples__meta">
+												<StatusCode status={summary.status || null} />
+											</span>
+										</button>
+										<span className="navrow__actions">
+											<Menu
+												items={[
+													{ label: "Edit example", icon: Pencil, onSelect: () => onEdit(example) },
+													{ separator: true },
+													{ label: "Delete example", icon: Trash2, tone: "danger", onSelect: () => onDelete(example) },
+												]}
+												label={`Actions for ${example.name || "example"}`}
+												size="sm"
+											/>
+										</span>
+									</li>
+								))}
+							</ul>
+						</section>
+					))
+				)}
 			</div>
-			<p className="field-hint sidebar-hint">
-				Mock Send resolves the current request against these examples. Nothing is sent over the network and nothing is written to
-				history.
+			<p className="navpanel__footer">
+				Mock send answers the current request from these examples. Nothing goes over the network and nothing is written to history.
 			</p>
-			<button className="text-button" type="button" onClick={onChanged}>
-				Refresh
-			</button>
 		</div>
 	);
 }

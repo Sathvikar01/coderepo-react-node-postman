@@ -1,0 +1,132 @@
+/* Collections navigator tree and collection dialogs. */
+
+.colnav__list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.colnav__row {
+	padding-left: calc(var(--space-1) + var(--colnav-depth, 0) * var(--space-4));
+}
+
+.colnav__twisty,
+.colnav__spacer {
+	display: inline-grid;
+	flex-shrink: 0;
+	place-items: center;
+	width: 24px;
+	align-self: stretch;
+}
+
+.colnav__twisty {
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-control);
+	background: transparent;
+	color: var(--ink-soft);
+	cursor: pointer;
+}
+
+.colnav__twisty:focus-visible {
+	outline: 2px solid var(--signal);
+	outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.colnav__twisty:hover {
+		color: var(--ink);
+	}
+}
+
+@media (pointer: coarse) {
+	.colnav__twisty,
+	.colnav__spacer {
+		width: 40px;
+	}
+}
+
+.colnav__chevron {
+	transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.colnav__chevron.is-open {
+	transform: rotate(90deg);
+}
+
+.colnav__main {
+	color: inherit;
+	cursor: pointer;
+}
+
+.colnav__icon {
+	flex-shrink: 0;
+	color: var(--ink-soft);
+}
+
+.colnav__method {
+	display: inline-flex;
+	flex-shrink: 0;
+	justify-content: flex-start;
+	min-width: 52px;
+}
+
+.colnav__row--collection .colnav__name {
+	font-weight: var(--weight-medium);
+}
+
+.colnav__row.is-current .colnav__name {
+	font-weight: var(--weight-semibold);
+}
+
+.colnav__hint {
+	margin: 0;
+	padding: var(--space-1) var(--space-2) var(--space-2) calc(var(--space-1) + 24px + var(--colnav-depth, 0) * var(--space-4));
+	color: var(--ink-faint);
+	font-size: var(--text-xs);
+}
+
+.colnav__state {
+	padding: var(--space-2);
+}
+
+/* Dialogs */
+
+.coldlg__hint {
+	color: var(--ink-soft);
+	font-size: var(--text-sm);
+}
+
+.coldlg__pair {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	gap: var(--space-3);
+}
+
+.coldlg__vars {
+	display: grid;
+	gap: var(--space-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.coldlg__var {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) minmax(0, 9rem) minmax(0, 1.4fr) auto;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+@media (max-width: 560px) {
+	.coldlg__var {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		padding-bottom: var(--space-2);
+		border-bottom: 1px solid var(--rule);
+	}
+
+	.coldlg__var-kind,
+	.coldlg__var-value {
+		grid-column: 2 / 3;
+	}
+}

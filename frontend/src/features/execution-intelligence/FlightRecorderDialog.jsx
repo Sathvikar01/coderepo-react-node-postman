@@ -1,7 +1,29 @@
 import { useEffect, useMemo, useState } from "react";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
-import { Modal } from "../../shared/components/Modal.jsx";
-import { useRovingTabs } from "../../shared/hooks/useRovingTabs.js";
+import { ChevronRight, Download, FileInput, GitCompareArrows, HelpCircle, Scissors, Square } from "lucide-react";
+import {
+	Badge,
+	Button,
+	Checkbox,
+	CopyButton,
+	DialogBody,
+	DialogFooter,
+	DialogHeader,
+	EmptyState,
+	Field,
+	MethodTag,
+	Notice,
+	Select,
+	Sheet,
+	Skeleton,
+	Spinner,
+	StatusCode,
+	Tab,
+	TabList,
+	TabPanel,
+	Tabs,
+	TextArea,
+} from "../../shared/ui/index.js";
+import { formatDuration, formatTimestamp } from "../../shared/utils/format.js";
 import { executionIntelligenceApi } from "./execution-intelligence.api.js";
 import {
 	contractBadge,
@@ -10,77 +32,40 @@ import {
 	recorderErrorMessage,
 } from "./flight-recorder-model.js";
 
-const TABS = [
+const STEPS = [
 	{ id: "passport", label: "Passport" },
 	{ id: "compare", label: "Compare" },
 	{ id: "minimize", label: "Minimize" },
 	{ id: "capsule", label: "Capsule" },
 ];
 
-function Fingerprint({ label, value }) {
-	return (
-		<div className="recorder-evidence-row">
-			<span>{label}</span>
-			<code title={value ?? "Unavailable"}>{value ? `${value.slice(0, 16)}…` : "—"}</code>
-		</div>
-	);
-}
+// Readable names for the comparison categories the backend emits.
+const AREA_LABELS = {
+	source: "Source and environment",
+	request: "Request",
+	auth: "Auth",
+	target: "DNS and target",
+	policy: "Policy",
+	transport: "Transport",
+	response: "Response",
+	tests: "Tests and scripts",
+};
 
-function PassportView({ receipt }) {
-	if (!receipt) return <p className="kv-empty">Loading execution passport…</p>;
-	return (
-		<div className="recorder-stack">
-			<div className="recorder-summary-grid">
-				<div><span>Outcome</span><strong>{receipt.outcome ?? "—"}</strong></div>
-				<div><span>Policy</span><strong>{receipt.policy?.decision ?? "—"}</strong></div>
-				<div><span>Target</span><strong>{receipt.target ? `${receipt.target.hostname}:${receipt.target.port}` : "Not dispatched"}</strong></div>
-				<div><span>Destination</span><strong>{receipt.target?.address ?? "—"}</strong></div>
-			</div>
-			<section className="recorder-card">
-				<h3>Request evidence</h3>
-				<Fingerprint label="Authored" value={receipt.request?.authoredFingerprint} />
-				<Fingerprint label="Compiled" value={receipt.request?.compiledFingerprint} />
-				<p className="field-hint">{receipt.request?.method} {receipt.request?.executedUrl ?? receipt.request?.displayUrl}</p>
-			</section>
-			<section className="recorder-card">
-				<h3>Response contract</h3>
-				<p>Status {receipt.response?.contract?.status ?? "—"} · {receipt.response?.contract?.headers?.length ?? 0} header names · {receipt.response?.contract?.bodyShape?.length ?? 0} shape entries</p>
-				<Fingerprint label="Body" value={receipt.response?.bodyFingerprint} />
-			</section>
-		</div>
-	);
-}
+// Model tones use the old banner words; map them to the design-system tones.
+const TONE = { success: "ok", warning: "warn", danger: "fail", info: "info", neutral: "neutral" };
 
-function ComparisonView({ comparison, loading }) {
-	const groups = useMemo(() => groupComparisonChanges(comparison), [comparison]);
-	if (loading) return <p className="kv-empty">Comparing execution evidence…</p>;
-	if (!comparison) return <p className="kv-empty">Choose Compare on two history entries to create a causal comparison.</p>;
-	const badge = contractBadge(comparison.contract);
-	return (
-		<div className="recorder-stack">
-			<div className={`status-banner ${badge.tone}`} role="status"><MaterialIcon size={16}>difference</MaterialIcon>{badge.label}</div>
-			{comparison.firstDivergence ? (
-				<section className="recorder-card recorder-first-divergence">
-					<h3>First meaningful divergence</h3>
-					<p>{comparison.firstDivergence.message}</p>
-				</section>
-			) : <p className="kv-empty">These executions have equivalent recorded evidence.</p>}
-			{groups.map((group) => (
-				<section className="recorder-card" key={group.category}>
-					<h3>{group.category}</h3>
-					{group.changes.map((change) => <p key={change.path}>{change.message}</p>)}
-				</section>
-			))}
-			{(comparison.contract?.changes ?? []).length > 0 && (
-				<section className="recorder-card">
-					<h3>Contract checks</h3>
-					{comparison.contract.changes.map((change) => (
-						<p key={`${change.kind}:${change.path}`}><strong>{change.severity}</strong> · {change.path} · {change.kind.replaceAll("_", " ")}</p>
-					))}
-				</section>
-			)}
-		</div>
-	);
+const MINIMALITY = {
+	one_minimal: "No smaller reproducer exists.",
+	budget_limited: "Stopped at the probe budget. A smaller reproducer may exist.",
+	inconclusive: "The final check did not confirm the failure, so minimality is not established.",
+};
+
+const DEFAULT_PROBE_BUDGET = 12;
+
+function displayValue(value) {
+	if (value === null || value === undefined || value === "") return "none";
+	if (typeof value === "object") return JSON.stringify(value);
+	return String(value);
 }
 
 function downloadText(filename, text) {
@@ -92,6 +77,502 @@ function downloadText(filename, text) {
 	URL.revokeObjectURL(url);
 }
 
+/** A hash or identifier in full, with a copy button. */
+function Hash({ value, label }) {
+	if (!value) return <span className="muted">Not recorded</span>;
+	return (
+		<span className="recorder__hash">
+			<code className="code">{value}</code>
+			<CopyButton label={`Copy ${label}`} size="sm" text={value} />
+		</span>
+	);
+}
+
+function NameList({ items }) {
+	if (!items?.length) return <span className="muted">None</span>;
+	return (
+		<ul className="recorder__names">
+			{items.map((item) => (
+				<li className="code" key={item}>
+					{item}
+				</li>
+			))}
+		</ul>
+	);
+}
+
+function Section({ title, children }) {
+	return (
+		<section className="recorder__section">
+			<h3 className="section-title">{title}</h3>
+			{children}
+		</section>
+	);
+}
+
+function PassportView({ receipt, failed }) {
+	if (!receipt) {
+		if (failed) return null;
+		return <Skeleton label="Loading the execution passport" lines={8} />;
+	}
+	const request = receipt.request ?? {};
+	const response = receipt.response ?? null;
+	const transport = receipt.transport ?? null;
+	const target = receipt.target ?? null;
+	const counts = receipt.tests?.counts ?? {};
+	const url = request.executedUrl ?? request.displayUrl;
+	return (
+		<div className="recorder__passport">
+			<div className="recorder__receipt-line">
+				<MethodTag method={request.method ?? "GET"} />
+				<code className="code recorder__url">{url ?? "No URL recorded"}</code>
+				{typeof response?.contract?.status === "number" && <StatusCode status={response.contract.status} />}
+				{transport?.durationMs != null && <span className="num muted">{formatDuration(transport.durationMs)}</span>}
+			</div>
+
+			<Notice title="Redacted at record time" tone="neutral">
+				The passport keeps no secret values. Secrets in the URL show as [REDACTED]. Auth shows variable names only.
+			</Notice>
+
+			<Section title="Outcome">
+				<dl className="facts">
+					<dt>Outcome</dt>
+					<dd className="code">{receipt.outcome ?? "unknown"}</dd>
+					<dt>Effect</dt>
+					<dd className="code">{receipt.effectCertainty ?? "unknown"}</dd>
+					<dt>Tests</dt>
+					<dd className="num">
+						{counts.passed ?? 0} passed, {counts.failed ?? 0} failed, {counts.error ?? 0} errors
+					</dd>
+					<dt>Started</dt>
+					<dd className="num">{formatTimestamp(receipt.startedAt)}</dd>
+					<dt>Finished</dt>
+					<dd className="num">{formatTimestamp(receipt.finishedAt)}</dd>
+					{receipt.error?.code && (
+						<>
+							<dt>Error code</dt>
+							<dd className="code">{receipt.error.code}</dd>
+						</>
+					)}
+				</dl>
+			</Section>
+
+			<Section title="Request">
+				<dl className="facts">
+					<dt>Authored</dt>
+					<dd>
+						<Hash label="authored fingerprint" value={request.authoredFingerprint} />
+					</dd>
+					<dt>Compiled</dt>
+					<dd>
+						<Hash label="compiled fingerprint" value={request.compiledFingerprint} />
+					</dd>
+					<dt>Header names</dt>
+					<dd>
+						<NameList items={request.headerNames} />
+					</dd>
+					<dt>Query keys</dt>
+					<dd>
+						<NameList items={request.queryKeys} />
+					</dd>
+					<dt>Body</dt>
+					<dd>
+						<span className="code">{request.body?.mode ?? "none"}</span>
+						<span className="num muted"> {request.body?.sizeBytes ?? 0} bytes</span>
+					</dd>
+					{request.body?.fingerprint && (
+						<>
+							<dt>Body hash</dt>
+							<dd>
+								<Hash label="request body fingerprint" value={request.body.fingerprint} />
+							</dd>
+						</>
+					)}
+					<dt>Auth</dt>
+					<dd>
+						<span className="code">{request.auth?.mode ?? "none"}</span>
+						<span className="muted"> from {request.auth?.source ?? "request"}</span>
+					</dd>
+					<dt>Auth inputs</dt>
+					<dd>
+						<NameList items={request.auth?.referenceKeys} />
+					</dd>
+					<dt>Variables</dt>
+					<dd className="num">{request.variableSources?.length ?? 0} resolved</dd>
+				</dl>
+			</Section>
+
+			<Section title="Target and policy">
+				<dl className="facts">
+					<dt>Target</dt>
+					<dd className="code">{target ? `${target.hostname}:${target.port}` : "Not dispatched"}</dd>
+					<dt>Resolved address</dt>
+					<dd className="code">{target?.address ?? "none"}</dd>
+					<dt>Policy</dt>
+					<dd className="code">{receipt.policy?.decision ?? "not_evaluated"}</dd>
+					<dt>Local access</dt>
+					<dd>{receipt.policy?.local ? "Yes" : "No"}</dd>
+				</dl>
+			</Section>
+
+			<Section title="Response">
+				{response ? (
+					<dl className="facts">
+						<dt>Header names</dt>
+						<dd className="num">{response.contract?.headers?.length ?? 0}</dd>
+						<dt>Body shape</dt>
+						<dd className="num">{response.contract?.bodyShape?.length ?? 0} paths</dd>
+						<dt>Body hash</dt>
+						<dd>
+							<Hash label="response body fingerprint" value={response.bodyFingerprint} />
+						</dd>
+						{(response.truncated || response.binary) && (
+							<>
+								<dt>Capture</dt>
+								<dd>{[response.truncated && "Truncated", response.binary && "Binary"].filter(Boolean).join(", ")}</dd>
+							</>
+						)}
+						{transport?.httpVersion && (
+							<>
+								<dt>Protocol</dt>
+								<dd className="code">HTTP/{transport.httpVersion}</dd>
+							</>
+						)}
+						{transport?.firstByteMs != null && (
+							<>
+								<dt>First byte</dt>
+								<dd className="num">{formatDuration(transport.firstByteMs)}</dd>
+							</>
+						)}
+					</dl>
+				) : (
+					<p className="muted">No response was recorded for this execution.</p>
+				)}
+			</Section>
+
+			<Section title="Receipt">
+				<dl className="facts">
+					<dt>Execution</dt>
+					<dd>
+						<Hash label="execution ID" value={receipt.executionId} />
+					</dd>
+					<dt>Receipt hash</dt>
+					<dd>
+						<Hash label="receipt fingerprint" value={receipt.fingerprint} />
+					</dd>
+					<dt>Source</dt>
+					<dd className="code">{receipt.source?.type ?? "scratch"}</dd>
+					{receipt.source?.collectionRevision != null && (
+						<>
+							<dt>Collection revision</dt>
+							<dd className="num">{receipt.source.collectionRevision}</dd>
+						</>
+					)}
+					{receipt.source?.environmentId && (
+						<>
+							<dt>Environment revision</dt>
+							<dd className="num">{receipt.source.environmentRevision ?? "none"}</dd>
+						</>
+					)}
+				</dl>
+				{receipt.warnings?.length > 0 && (
+					<div className="recorder__warnings">
+						<span className="muted">Warnings</span>
+						<NameList items={receipt.warnings.map((warning) => warning.code)} />
+					</div>
+				)}
+			</Section>
+		</div>
+	);
+}
+
+function ChangeRow({ change }) {
+	return (
+		<li className="recorder__change">
+			<p>{change.message}</p>
+			<div className="recorder__change-data">
+				<code className="code">{change.path}</code>
+				{change.severity === "warning" && <Badge tone="warn">Warning</Badge>}
+			</div>
+		</li>
+	);
+}
+
+function CompareView({ comparison, loading, failed }) {
+	const groups = useMemo(() => groupComparisonChanges(comparison), [comparison]);
+	if (loading) return <Skeleton label="Comparing execution evidence" lines={6} />;
+	if (!comparison) {
+		if (failed) return null;
+		return (
+			<EmptyState icon={GitCompareArrows} title="No comparison open">
+				Choose Compare on two history entries or on a runner row to see what changed between a good and a failing run.
+			</EmptyState>
+		);
+	}
+	const badge = contractBadge(comparison.contract);
+	const first = comparison.firstDivergence;
+	const contractChanges = comparison.contract?.changes ?? [];
+	return (
+		<div className="recorder__compare">
+			<dl className="facts">
+				<dt>Base run</dt>
+				<dd>
+					<Hash label="base execution ID" value={comparison.baseExecutionId} />
+				</dd>
+				<dt>Candidate run</dt>
+				<dd>
+					<Hash label="candidate execution ID" value={comparison.candidateExecutionId} />
+				</dd>
+			</dl>
+
+			{first ? (
+				<section aria-labelledby="recorder-first-divergence" className="recorder__divergence">
+					<div className="recorder__divergence-head">
+						<h3 className="section-title" id="recorder-first-divergence">
+							First meaningful divergence
+						</h3>
+						<Badge tone="info">{AREA_LABELS[first.category] ?? first.category}</Badge>
+					</div>
+					<p className="recorder__divergence-message">{first.message}</p>
+					<code className="code muted">{first.path}</code>
+				</section>
+			) : (
+				<Notice tone="ok">These executions have equivalent recorded evidence.</Notice>
+			)}
+
+			<div className="row row--wrap" role="status">
+				<span className="muted">Response contract</span>
+				<Badge tone={TONE[badge.tone] ?? badge.tone}>{badge.label}</Badge>
+			</div>
+
+			{groups.length > 0 && (
+				<Section title={`All changes (${comparison.changes.length})`}>
+					<div className="recorder__deltas" data-testid="recorder-deltas">
+						{groups.map((group) => (
+							<div className="recorder__area" key={group.category}>
+								<h4 className="recorder__area-title">{AREA_LABELS[group.category] ?? group.category}</h4>
+								<ul className="rows">
+									{group.changes.map((change) => (
+										<ChangeRow change={change} key={change.path} />
+									))}
+								</ul>
+							</div>
+						))}
+					</div>
+				</Section>
+			)}
+
+			{contractChanges.length > 0 && (
+				<Section title="Contract">
+					<div className="table-wrap">
+						<table className="table">
+							<thead>
+								<tr>
+									<th scope="col">Change</th>
+									<th scope="col">Path</th>
+									<th scope="col">Before</th>
+									<th scope="col">After</th>
+									<th scope="col">Severity</th>
+								</tr>
+							</thead>
+							<tbody>
+								{contractChanges.map((change) => (
+									<tr key={`${change.kind}:${change.path}`}>
+										<td>{change.kind.replaceAll("_", " ")}</td>
+										<td>
+											<code>{change.path}</code>
+										</td>
+										<td>
+											<code>{displayValue(change.before)}</code>
+										</td>
+										<td>
+											<code>{displayValue(change.after)}</code>
+										</td>
+										<td>
+											<Badge tone={change.severity === "breaking" ? "fail" : "info"}>{change.severity}</Badge>
+										</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				</Section>
+			)}
+		</div>
+	);
+}
+
+function MinimizeView({ job, busy, targetMode, allowUnsafeLocal, onTargetMode, onAllowUnsafeLocal, onStart, onCancel, onOpenDraft }) {
+	const summary = minimizationSummary(job);
+	const running = job?.status === "running";
+	const result = job?.status === "completed" ? job.result : null;
+	const budget = result?.probeBudget ?? job?.probeBudget ?? DEFAULT_PROBE_BUDGET;
+	const errorCode = job?.status === "failed" ? job.error?.code : null;
+	return (
+		<div className="recorder__minimize">
+			<p className="section-lede">
+				Tracer checks the failure twice. Then it removes query rows, headers and top-level JSON fields, and keeps only what the failure needs. It
+				stops at <span className="num">{budget}</span> probes.
+			</p>
+
+			<fieldset className="recorder__setup" disabled={running}>
+				<legend className="sr-only">Minimization setup</legend>
+				<Field label="Probe target">
+					<Select
+						options={[
+							{ value: "execution", label: "Recorded execution path" },
+							{ value: "mock", label: "Saved examples only (zero network)" },
+						]}
+						value={targetMode}
+						onChange={(event) => onTargetMode(event.target.value)}
+					/>
+				</Field>
+				<Checkbox
+					checked={allowUnsafeLocal}
+					description="Only when this passport proves approved local access."
+					label="Allow repeated mutating probes"
+					onChange={(event) => onAllowUnsafeLocal(event.target.checked)}
+				/>
+			</fieldset>
+
+			<p className={`recorder__status recorder__status--${TONE[summary.tone] ?? "neutral"}`} role="status">
+				{running && <Spinner size={14} />}
+				{summary.label}
+			</p>
+
+			{errorCode === "MINIMIZATION_FLAKY" && (
+				<Notice title="The failure is flaky" tone="warn">
+					The two baseline probes did not agree, so Tracer cannot isolate a reproducer. Make the failure stable, then start again.
+				</Notice>
+			)}
+			{errorCode === "MINIMIZATION_PREDICATE_NOT_MET" && (
+				<Notice title="The failure no longer reproduces" tone="warn">
+					The source request passed when Tracer probed it. Send the request again to record a fresh failure.
+				</Notice>
+			)}
+
+			{result && (
+				<Section title="Result">
+					<dl className="facts">
+						<dt>Probes used</dt>
+						<dd className="num">
+							{result.probesUsed ?? 0} of {budget}
+						</dd>
+						<dt>Inputs kept</dt>
+						<dd className="num">
+							{result.remainingComponentCount ?? 0} of {result.originalComponentCount ?? 0}
+						</dd>
+						<dt>Minimality</dt>
+						<dd>{MINIMALITY[result.minimality] ?? result.minimality}</dd>
+					</dl>
+					{result.removed?.length > 0 && (
+						<div className="recorder__removed">
+							<h4 className="recorder__area-title">Removed inputs</h4>
+							<ul className="recorder__names">
+								{result.removed.map((item) => {
+									const name = item.path ? item.path.join(".") : item.key;
+									return (
+										<li key={`${item.kind}:${item.id ?? name}`}>
+											<span className="muted">{item.kind} </span>
+											<code className="code">{name}</code>
+										</li>
+									);
+								})}
+							</ul>
+						</div>
+					)}
+				</Section>
+			)}
+
+			<div className="row row--wrap" data-testid="recorder-actions">
+				{running ? (
+					<Button disabled={busy} icon={Square} onClick={onCancel}>
+						Cancel minimization
+					</Button>
+				) : (
+					<Button icon={Scissors} pending={busy} variant={result ? "secondary" : "primary"} onClick={onStart}>
+						{job ? "Start minimization again" : "Start minimization"}
+					</Button>
+				)}
+				{result && (
+					<Button
+						icon={FileInput}
+						variant="primary"
+						onClick={() => onOpenDraft({ draft: result.request, dirty: true, autoSend: false, autoSave: false })}
+					>
+						Open minimized draft
+					</Button>
+				)}
+			</div>
+			{result && <p className="muted recorder__fine">The draft opens unsent and unsaved.</p>}
+		</div>
+	);
+}
+
+function CapsuleView({ busy, exported, includeResponseBody, onIncludeResponseBody, onExport, capsuleText, onCapsuleText, importPreview, onPreview, onOpenDraft }) {
+	return (
+		<div className="recorder__capsule" data-testid="repro-capsule">
+			<Section title="Export capsule">
+				<p className="section-lede">
+					Capsules hold placeholders and evidence fingerprints only. Resolved secrets are redacted before export.
+				</p>
+				<Checkbox
+					checked={includeResponseBody}
+					label="Include the scrubbed bounded response body"
+					onChange={(event) => onIncludeResponseBody(event.target.checked)}
+				/>
+				<div className="row row--wrap" data-testid="recorder-actions">
+					<Button icon={Download} pending={busy === "export"} disabled={Boolean(busy)} variant="primary" onClick={onExport}>
+						Export capsule
+					</Button>
+				</div>
+				{exported && <Notice tone="ok">Capsule exported. Check your downloads folder.</Notice>}
+			</Section>
+
+			<Section title="Import capsule">
+				<p className="section-lede">Import always opens an unsent, unsaved dirty draft. Nothing is sent or saved automatically.</p>
+				<Field label="Reproduction capsule JSON">
+					<TextArea
+						code
+						placeholder="Paste a ReproCapsuleV1 file here to preview it"
+						rows={8}
+						value={capsuleText}
+						onChange={(event) => onCapsuleText(event.target.value)}
+					/>
+				</Field>
+				<div className="row row--wrap" data-testid="recorder-actions">
+					<Button disabled={!capsuleText || Boolean(busy)} pending={busy === "preview"} onClick={onPreview}>
+						Preview import
+					</Button>
+					{importPreview && (
+						<Button icon={FileInput} variant="primary" onClick={() => onOpenDraft(importPreview)}>
+							Open as draft
+						</Button>
+					)}
+				</div>
+				{importPreview && (
+					<div className="recorder__preview" role="status">
+						<p>
+							<span className="num">{importPreview.requiredInputs?.length ?? 0}</span> required input
+							{(importPreview.requiredInputs?.length ?? 0) === 1 ? "" : "s"}. Nothing has been sent or saved.
+						</p>
+						{importPreview.requiredInputs?.length > 0 && (
+							<ul className="recorder__names">
+								{importPreview.requiredInputs.map((input) => (
+									<li key={input.name}>
+										<code className="code">{input.name}</code>
+										<span className="muted"> from {input.source}</span>
+									</li>
+								))}
+							</ul>
+						)}
+					</div>
+				)}
+			</Section>
+		</div>
+	);
+}
+
 export function FlightRecorderDialog({ comparisonIds = null, executionId, onClose, onOpenDraft, onWhy }) {
 	const [tab, setTab] = useState(comparisonIds ? "compare" : "passport");
 	const [receipt, setReceipt] = useState(null);
@@ -101,103 +582,188 @@ export function FlightRecorderDialog({ comparisonIds = null, executionId, onClos
 	const [capsuleText, setCapsuleText] = useState("");
 	const [includeResponseBody, setIncludeResponseBody] = useState(false);
 	const [importPreview, setImportPreview] = useState(null);
+	const [exported, setExported] = useState(false);
 	const [job, setJob] = useState(null);
 	const [targetMode, setTargetMode] = useState("execution");
 	const [allowUnsafeLocal, setAllowUnsafeLocal] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const tabs = useRovingTabs();
+	// busy names the action in flight ("export", "preview", "minimize") so only its button spins.
+	const [busy, setBusy] = useState("");
 
 	useEffect(() => {
 		let current = true;
-		executionIntelligenceApi.receipt(executionId).then((value) => current && setReceipt(value)).catch((caught) => current && setError(recorderErrorMessage(caught)));
-		return () => { current = false; };
+		executionIntelligenceApi
+			.receipt(executionId)
+			.then((value) => current && setReceipt(value))
+			.catch((caught) => current && setError(recorderErrorMessage(caught)));
+		return () => {
+			current = false;
+		};
 	}, [executionId]);
 
 	useEffect(() => {
 		if (!comparisonIds) return undefined;
 		let current = true;
 		setLoadingComparison(true);
-		executionIntelligenceApi.compare(comparisonIds.baseExecutionId, comparisonIds.candidateExecutionId)
+		executionIntelligenceApi
+			.compare(comparisonIds.baseExecutionId, comparisonIds.candidateExecutionId)
 			.then((value) => current && setComparison(value))
 			.catch((caught) => current && setError(recorderErrorMessage(caught)))
 			.finally(() => current && setLoadingComparison(false));
-		return () => { current = false; };
+		return () => {
+			current = false;
+		};
 	}, [comparisonIds]);
 
 	useEffect(() => {
 		if (job?.status !== "running") return undefined;
 		let current = true;
 		const timer = window.setTimeout(() => {
-			executionIntelligenceApi.minimization(job.jobId)
+			executionIntelligenceApi
+				.minimization(job.jobId)
 				.then((value) => current && setJob(value))
 				.catch((caught) => current && setError(recorderErrorMessage(caught)));
 		}, 700);
-		return () => { current = false; window.clearTimeout(timer); };
+		return () => {
+			current = false;
+			window.clearTimeout(timer);
+		};
 	}, [job]);
 
-	const exportCapsule = async () => {
-		setBusy(true); setError("");
+	const run = async (name, action) => {
+		setBusy(name);
+		setError("");
 		try {
-			const value = await executionIntelligenceApi.exportCapsule(executionId, includeResponseBody);
-			setCapsuleText(value.text);
-			downloadText(value.filename, value.text);
-		} catch (caught) { setError(recorderErrorMessage(caught)); } finally { setBusy(false); }
-	};
-	const previewImport = async () => {
-		setBusy(true); setError("");
-		try { setImportPreview(await executionIntelligenceApi.importCapsule(capsuleText)); }
-		catch (caught) { setImportPreview(null); setError(recorderErrorMessage(caught)); }
-		finally { setBusy(false); }
-	};
-	const startMinimization = async () => {
-		setBusy(true); setError("");
-		try {
-			setJob(await executionIntelligenceApi.startMinimization({ sourceExecutionId: executionId, targetMode, allowUnsafeLocal }));
-		} catch (caught) { setError(recorderErrorMessage(caught)); } finally { setBusy(false); }
-	};
-	const cancelMinimization = async () => {
-		if (!job?.jobId) return;
-		setBusy(true);
-		try { setJob(await executionIntelligenceApi.cancelMinimization(job.jobId)); }
-		catch (caught) { setError(recorderErrorMessage(caught)); } finally { setBusy(false); }
+			await action();
+		} catch (caught) {
+			setError(recorderErrorMessage(caught));
+		} finally {
+			setBusy("");
+		}
 	};
 
+	const exportCapsule = () =>
+		run("export", async () => {
+			setExported(false);
+			const value = await executionIntelligenceApi.exportCapsule(executionId, includeResponseBody);
+			setCapsuleText(value.text);
+			setImportPreview(null);
+			downloadText(value.filename, value.text);
+			setExported(true);
+		});
+	const previewImport = () =>
+		run("preview", async () => {
+			setImportPreview(null);
+			setImportPreview(await executionIntelligenceApi.importCapsule(capsuleText));
+		});
+	const startMinimization = () =>
+		run("minimize", async () => {
+			setJob(await executionIntelligenceApi.startMinimization({ sourceExecutionId: executionId, targetMode, allowUnsafeLocal }));
+		});
+	const cancelMinimization = () => {
+		if (!job?.jobId) return undefined;
+		return run("cancel", async () => {
+			setJob(await executionIntelligenceApi.cancelMinimization(job.jobId));
+		});
+	};
+
+	const stepIndex = STEPS.findIndex((step) => step.id === tab);
+	const next = STEPS[stepIndex + 1] ?? null;
+	const minimizing = job?.status === "running";
+
 	return (
-		<Modal className="flight-recorder-modal" label="API Flight Recorder" onClose={onClose}>
-			<section className="form-dialog flight-recorder-dialog">
-				<header className="recorder-header"><div><p className="eyebrow">Execution intelligence</p><h2>API Flight Recorder</h2></div><div className="proof-header-actions">{onWhy && (<button className="text-button" type="button" onClick={() => onWhy(executionId)}>Why?</button>)}<button aria-label="Close Flight Recorder" className="icon-button" type="button" onClick={onClose}><MaterialIcon>close</MaterialIcon></button></div></header>
-				<div aria-label="Flight Recorder sections" className="code-formats" onKeyDown={tabs.onKeyDown} ref={tabs.listRef} role="tablist">
-					{TABS.map((item) => <button aria-selected={tab === item.id} className="code-format" key={item.id} role="tab" tabIndex={tab === item.id ? 0 : -1} type="button" onClick={() => setTab(item.id)}>{item.label}</button>)}
-				</div>
-				{error && <p className="dialog-error" role="alert">{error}</p>}
-				<div className="recorder-content" role="tabpanel">
-					{tab === "passport" && <PassportView receipt={receipt} />}
-					{tab === "compare" && <ComparisonView comparison={comparison} loading={loadingComparison} />}
-					{tab === "capsule" && <div className="recorder-stack">
-						<section className="recorder-card">
-							<h3>Export Capsule</h3>
-							<p className="field-hint">Capsules hold placeholders and evidence fingerprints only. Resolved secrets are redacted before export.</p>
-							<label className="checkbox-row"><input checked={includeResponseBody} type="checkbox" onChange={(event) => setIncludeResponseBody(event.target.checked)} />Include the scrubbed bounded response body</label>
-							<div className="recorder-actions"><button className="primary-button" disabled={busy} type="button" onClick={exportCapsule}><MaterialIcon size={17}>download</MaterialIcon>Export Capsule</button></div>
-						</section>
-						<section className="recorder-card">
-							<h3>Import Capsule</h3>
-							<p className="field-hint">Import always opens an unsent, unsaved dirty draft. Nothing is sent or saved automatically.</p>
-							<textarea aria-label="Reproduction capsule JSON" className="recorder-capsule-text" placeholder="Paste a ReproCapsuleV1 file here to preview it" value={capsuleText} onChange={(event) => { setCapsuleText(event.target.value); setImportPreview(null); }} />
-							<div className="recorder-actions"><button disabled={!capsuleText || busy} type="button" onClick={previewImport}>Preview import</button>{importPreview && <button className="primary-button" type="button" onClick={() => onOpenDraft(importPreview)}>Open dirty draft</button>}</div>
-							{importPreview && <p className="field-hint">{importPreview.requiredInputs.length} required input(s). Nothing has been sent or saved.</p>}
-						</section>
-					</div>}
-					{tab === "minimize" && <div className="recorder-stack">
-						<p className="field-hint">Tracer verifies the failure twice, then removes query rows, headers, and top-level JSON fields within a 12-probe budget.</p>
-						<label>Probe target<select value={targetMode} onChange={(event) => setTargetMode(event.target.value)}><option value="execution">Recorded execution path</option><option value="mock">Saved examples only (zero network)</option></select></label>
-						<label className="checkbox-row"><input checked={allowUnsafeLocal} type="checkbox" onChange={(event) => setAllowUnsafeLocal(event.target.checked)} />Allow repeated mutating probes only when this receipt proves approved local access</label>
-						<div className={`status-banner ${minimizationSummary(job).tone}`} role="status">{minimizationSummary(job).label}</div>
-						<div className="recorder-actions">{job?.status === "running" ? <button disabled={busy} type="button" onClick={cancelMinimization}>Cancel minimization</button> : <button className="primary-button" disabled={busy} type="button" onClick={startMinimization}>Start minimization</button>}{job?.status === "completed" && <button type="button" onClick={() => onOpenDraft({ draft: job.result.request, dirty: true, autoSend: false, autoSave: false })}>Open minimized draft</button>}</div>
-					</div>}
-				</div>
-				<footer><button type="button" onClick={onClose}>Close</button></footer>
-			</section>
-		</Modal>
+		<Sheet className="recorder-sheet" label="API Flight Recorder" size="xl" onClose={onClose}>
+			<div className="recorder" data-testid="flight-recorder">
+				<DialogHeader
+					actions={
+						onWhy && (
+							<Button icon={HelpCircle} variant="ghost" onClick={() => onWhy(executionId)}>
+								Why?
+							</Button>
+						)
+					}
+					description="What exactly ran, and what changed between a good and a failing run."
+					meta={
+						<span className="recorder__meta">
+							<span className="muted">Execution</span>
+							<code className="code">{executionId}</code>
+						</span>
+					}
+					title="Flight Recorder"
+				/>
+				<Tabs value={tab} onChange={setTab}>
+					<TabList className="recorder__steps" label="Flight Recorder steps">
+						{STEPS.map((step) => (
+							<Tab
+								className="recorder__step"
+								indicator={step.id === "minimize" && minimizing ? <Spinner size={12} /> : null}
+								key={step.id}
+								value={step.id}
+							>
+								{step.label}
+							</Tab>
+						))}
+					</TabList>
+					<DialogBody>
+						<div className="recorder__content" data-testid="recorder-content">
+							{error && (
+								<Notice className="recorder__error" tone="fail">
+									{error}
+								</Notice>
+							)}
+							<TabPanel value="passport">
+								<PassportView failed={Boolean(error)} receipt={receipt} />
+							</TabPanel>
+							<TabPanel value="compare">
+								<CompareView comparison={comparison} failed={Boolean(error)} loading={loadingComparison} />
+							</TabPanel>
+							<TabPanel value="minimize">
+								<MinimizeView
+									allowUnsafeLocal={allowUnsafeLocal}
+									busy={busy === "minimize" || busy === "cancel"}
+									job={job}
+									targetMode={targetMode}
+									onAllowUnsafeLocal={setAllowUnsafeLocal}
+									onCancel={cancelMinimization}
+									onOpenDraft={onOpenDraft}
+									onStart={startMinimization}
+									onTargetMode={setTargetMode}
+								/>
+							</TabPanel>
+							<TabPanel value="capsule">
+								<CapsuleView
+									busy={busy === "export" || busy === "preview" ? busy : ""}
+									capsuleText={capsuleText}
+									exported={exported}
+									importPreview={importPreview}
+									includeResponseBody={includeResponseBody}
+									onCapsuleText={(value) => {
+										setCapsuleText(value);
+										setImportPreview(null);
+									}}
+									onExport={exportCapsule}
+									onIncludeResponseBody={setIncludeResponseBody}
+									onOpenDraft={onOpenDraft}
+									onPreview={previewImport}
+								/>
+							</TabPanel>
+						</div>
+					</DialogBody>
+				</Tabs>
+				<DialogFooter
+					start={
+						<span className="muted num">
+							Step {stepIndex + 1} of {STEPS.length}
+						</span>
+					}
+				>
+					<Button onClick={onClose}>Close</Button>
+					{next && (
+						<Button iconEnd={ChevronRight} onClick={() => setTab(next.id)}>
+							Go to {next.label}
+						</Button>
+					)}
+				</DialogFooter>
+			</div>
+		</Sheet>
 	);
 }

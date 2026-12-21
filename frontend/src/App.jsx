@@ -51,7 +51,35 @@ import { profileApi } from "./features/profiles/profile.api.js";
 import { ProductDialog } from "./features/product/ProductDialog.jsx";
 import { DEFAULT_PRODUCT_SURFACE } from "./features/product/product-content.js";
 import { RequestBuilder } from "./features/requests/RequestBuilder.jsx";
-import { MaterialIcon } from "./shared/components/MaterialIcon.jsx";
+import {
+	AlertTriangle,
+	Bookmark,
+	CheckCircle2,
+	CircleHelp,
+	ClipboardCheck,
+	ClipboardPaste,
+	Code2,
+	Cookie,
+	Eye,
+	FileCheck2,
+	FolderTree,
+	History,
+	Info,
+	Layers,
+	Moon,
+	Plus,
+	Server,
+	ShieldCheck,
+	SlidersHorizontal,
+	Sun,
+	Users,
+	X,
+	XCircle,
+} from "lucide-react";
+import { Button, IconButton, Kbd, MethodTag, Notice, Spinner, statusTone } from "./shared/ui/index.js";
+import { useMediaQuery } from "./shared/hooks/useMediaQuery.js";
+import { MOD_KEY } from "./shared/utils/platform.js";
+import { CommandPalette } from "./features/workspace/CommandPalette.jsx";
 import { dialogStackSize } from "./shared/components/dialog-stack.js";
 import {
 	clearProfileSession,
@@ -92,22 +120,32 @@ import { WorkspaceDialog } from "./features/workspaces/WorkspaceDialog.jsx";
 import { WorkspaceSwitcher } from "./features/workspaces/WorkspaceSwitcher.jsx";
 import { workspaceApi } from "./features/workspaces/workspace.api.js";
 import { resolveCapabilities } from "./features/workspaces/workspace-permissions.js";
-import { TracerSymbol } from "./shared/components/TracerBrand.jsx";
+import { TracerMark } from "./shared/components/TracerBrand.jsx";
 import { useRovingTabs } from "./shared/hooks/useRovingTabs.js";
 import { useSplitPane } from "./shared/hooks/useSplitPane.js";
 
+const RAIL_PANELS = [
+	{ id: "collections", label: "Collections", icon: FolderTree },
+	{ id: "history", label: "History", icon: History },
+	{ id: "examples", label: "Examples", icon: Bookmark },
+	{ id: "cookies", label: "Cookies", icon: Cookie },
+	{ id: "reviews", label: "Reviews", icon: ClipboardCheck },
+];
+
+// App toasts use success | warning | error | info; the UI tones are ok | warn | fail | info.
+const TOAST_TONES = {
+	success: { name: "ok", icon: CheckCircle2 },
+	warning: { name: "warn", icon: AlertTriangle },
+	error: { name: "fail", icon: XCircle },
+	info: { name: "info", icon: Info },
+};
+
 function BootScreen() {
 	return (
-		<main aria-label="Opening Tracer" className="app-boot" role="status">
-			<div className="app-boot-brand">
-				<span className="brand-mark">
-					<TracerSymbol size={26} />
-				</span>
-				<strong>Tracer</strong>
-			</div>
-			<div aria-hidden="true" className="app-boot-progress">
-				<span />
-			</div>
+		<main aria-label="Opening Tracer" className="boot" role="status">
+			<span className="boot__mark">
+				<TracerMark size={40} title="Opening Tracer" />
+			</span>
 		</main>
 	);
 }
@@ -166,7 +204,15 @@ export default function App() {
 	const [remoteNotices, setRemoteNotices] = useState({});
 	const [versionsDialog, setVersionsDialog] = useState(null);
 	const tabs = useRovingTabs();
-	const sidebarTabs = useRovingTabs();
+	const [navCollapsed, setNavCollapsed] = useState(false);
+	const [paletteOpen, setPaletteOpen] = useState(false);
+	const isDrawer = useMediaQuery("(max-width: 1100px)");
+	// One entry point for every "show this panel" request, on desktop and in the drawer.
+	const showPanel = (panel) => {
+		setSidebarTab(panel);
+		setSidebarOpen(true);
+		setNavCollapsed(false);
+	};
 	const splitContainer = useRef(null);
 	const split = useSplitPane(splitContainer);
 	const toastTimers = useRef(new Set());
@@ -860,14 +906,19 @@ export default function App() {
 		result ? (
 			<ResponseViewer onCopyUrl={copyResolvedUrl} onInvestigate={(executionId) => openInvestigation(executionId)} result={result} />
 		) : (
-			<section aria-label="Response" className="response-area">
-				<div className="response-placeholder">
-					<MaterialIcon size={30}>send</MaterialIcon>
-					<span>Send a request to inspect its status, timing, headers, and body.</span>
-					<span className="field-hint">
-						Ctrl/Cmd+Enter sends without saving. Every send is recorded in History with a redacted snapshot.
+			<section aria-label="Response" className="awaiting" data-testid="response-awaiting">
+				<p className="awaiting__title">No response yet</p>
+				<p className="awaiting__body">Send the request to see its status, timing, headers and body. Each send goes to History with secrets redacted.</p>
+				<p className="awaiting__keys">
+					<span>
+						<Kbd>Ctrl</Kbd>
+						<Kbd>Enter</Kbd> send
 					</span>
-				</div>
+					<span>
+						<Kbd>Ctrl</Kbd>
+						<Kbd>S</Kbd> save
+					</span>
+				</p>
 			</section>
 		);
 
@@ -1247,8 +1298,7 @@ export default function App() {
 	const openReviewPromotion = (promotion) => {
 		setReviewPromotion({ ...promotion, id: crypto.randomUUID() });
 		setProofOpen(false);
-		setSidebarTab("reviews");
-		setSidebarOpen(true);
+		showPanel("reviews");
 	};
 
 	const compareHistoryEntry = (executionId) => {
@@ -1298,6 +1348,11 @@ export default function App() {
 			// Every modal registers on the dialog stack, including the example, docs,
 			// versions, and workspace dialogs that the flags above do not track.
 			const dialogOpen = shortcutHandlers.current.dialogOpen || dialogStackSize() > 0;
+			if ((event.ctrlKey || event.metaKey) && !event.altKey && typeof event.key === "string" && event.key.toLowerCase() === "k") {
+				event.preventDefault();
+				setPaletteOpen((open) => (open ? false : !dialogOpen));
+				return;
+			}
 			const intent = workspaceShortcutIntent(event, { dialogOpen });
 			if (intent) event.preventDefault();
 			if (intent === "send") shortcutHandlers.current.send?.();
@@ -1640,8 +1695,77 @@ export default function App() {
 		/>
 	) : null;
 
+	const changeEnvironment = (environmentId) => {
+		savePreferences({ activeEnvironmentId: environmentId || null });
+		if (environmentId) dispatch({ type: "environment/select", environmentId });
+	};
+	const activeRemoteNotice = activeTab?.collectionId ? (remoteNotices[`collection:${activeTab.collectionId}`] ?? null) : null;
+	const dismissRemoteNotice = (collectionId) =>
+		setRemoteNotices((current) => {
+			const next = { ...current };
+			delete next[`collection:${collectionId}`];
+			return next;
+		});
+	const navOpen = isDrawer ? sidebarOpen : !navCollapsed;
+	const closeNavigator = () => {
+		if (isDrawer) setSidebarOpen(false);
+		else setNavCollapsed(true);
+	};
+	const selectPanel = (panel) => {
+		if (panel === sidebarTab && navOpen) closeNavigator();
+		else showPanel(panel);
+	};
+	const toggleTheme = () =>
+		setTheme((current) => {
+			const next = current === "dark" ? "light" : "dark";
+			savePreferences({ theme: next });
+			return next;
+		});
+	const openProof = () => {
+		setProofSeed(null);
+		setProofOpen(true);
+	};
+	const paletteActions = [
+		{ id: "new-request", group: "Requests", label: "New request", icon: Plus, run: () => openDraftTab(createDraftTab()) },
+		{ id: "import-curl", group: "Requests", label: "Import cURL command", icon: ClipboardPaste, keywords: "paste", run: () => openDialog({ kind: "import-curl" }) },
+		...(activeTab
+			? [{ id: "code-snippet", group: "Requests", label: "Export request as code", icon: Code2, keywords: "snippet curl fetch", run: () => openDialog({ kind: "code-snippet" }) }]
+			: []),
+		...RAIL_PANELS.map((panel) => ({
+			id: `panel-${panel.id}`,
+			group: "Go to",
+			label: `Show ${panel.label.toLowerCase()}`,
+			icon: panel.icon,
+			run: () => showPanel(panel.id),
+		})),
+		{ id: "environments", group: "Workspace", label: "Manage environments", icon: SlidersHorizontal, keywords: "variables", run: () => openDialog({ kind: "environments" }) },
+		...environments.map((environment) => ({
+			id: `env-${environment._id}`,
+			group: "Workspace",
+			label: `Use environment: ${environment.name}`,
+			icon: Layers,
+			hidden: environment._id === state.activeEnvironmentId,
+			run: () => changeEnvironment(environment._id),
+		})),
+		{ id: "local-runtime", group: "Workspace", label: "Local runtime settings", icon: Server, keywords: "localhost", run: () => openDialog({ kind: "local-runtime" }) },
+		{ id: "change-safety", group: "Verify", label: "Verify a change", icon: ShieldCheck, keywords: "change safety rehearsal", run: () => setChangeSafetyOpen(true) },
+		{ id: "proof", group: "Verify", label: "Open verification proof", icon: FileCheck2, run: openProof },
+		{ id: "theme", group: "Preferences", label: theme === "dark" ? "Use light theme" : "Use dark theme", icon: theme === "dark" ? Sun : Moon, run: toggleTheme },
+		{ id: "help", group: "Preferences", label: "Getting started", icon: CircleHelp, keywords: "help docs", run: () => setProductSurface(DEFAULT_PRODUCT_SURFACE) },
+		{ id: "switch-profile", group: "Preferences", label: "Switch profile", icon: Users, run: switchProfile },
+	];
+	const responseState = (result) => {
+		if (!result) return "idle";
+		const status = result.response?.status;
+		if (status) return statusTone(status);
+		return result.error || result.outcome === "FAILED" ? "fail" : "idle";
+	};
+
 	return (
-		<div className="app-shell">
+		<div className="shell" data-nav={navOpen ? "open" : "closed"} data-testid="app-shell">
+			<a className="skip-link" href="#workbench">
+				Skip to the request
+			</a>
 			{exampleDialogNode}
 			{productNode}
 			{changeSafetyNode}
@@ -1673,291 +1797,269 @@ export default function App() {
 						}}
 						onOpenReviews={() => {
 							setWorkspaceActivityVersion((current) => current + 1);
-							setSidebarTab("reviews");
-							setSidebarOpen(true);
+							showPanel("reviews");
 						}}
 						onSelectWorkspace={selectWorkspace}
 					/>
 				}
-				onEnvironmentChange={(environmentId) => {
-					savePreferences({ activeEnvironmentId: environmentId || null });
-					if (environmentId) dispatch({ type: "environment/select", environmentId });
-				}}
-				onLogout={switchProfile}
-				onOpenEnvironments={() => openDialog({ kind: "environments" })}
-				onOpenImport={() => openDialog({ kind: "import-curl" })}
-				onOpenLocalRuntime={() => openDialog({ kind: "local-runtime" })}
+				onEnvironmentChange={changeEnvironment}
 				onOpenChangeSafety={() => setChangeSafetyOpen(true)}
-				onOpenProof={() => {
-					setProofSeed(null);
-					setProofOpen(true);
-				}}
+				onOpenCommand={() => setPaletteOpen(true)}
+				onOpenEnvironments={() => openDialog({ kind: "environments" })}
+				onOpenLocalRuntime={() => openDialog({ kind: "local-runtime" })}
 				onOpenProduct={(surfaceId) => setProductSurface(surfaceId || DEFAULT_PRODUCT_SURFACE)}
-				onToggleSidebar={() => {
-					setSidebarTab("collections");
-					setSidebarOpen(true);
-				}}
-				onToggleTheme={() =>
-					setTheme((current) => {
-						const next = current === "dark" ? "light" : "dark";
-						savePreferences({ theme: next });
-						return next;
-					})
-				}
+				onOpenProof={openProof}
+				onSignOut={signOut}
+				onSwitchProfile={switchProfile}
+				onToggleTheme={toggleTheme}
 			/>
-			<div className="app-body">
-				{sidebarOpen && <div aria-hidden="true" className="sidebar-scrim" onClick={() => setSidebarOpen(false)} />}
-				<aside
-					aria-label="Workspace panel"
-					className={`sidebar ${sidebarOpen ? "open" : ""}`}
-					onKeyDown={(event) => {
-						if (event.key === "Escape" && sidebarOpen) setSidebarOpen(false);
-					}}
-				>
-					<div
-						aria-label="Sidebar sections"
-						className="sidebar-tabs"
-						onKeyDown={sidebarTabs.onKeyDown}
-						ref={sidebarTabs.listRef}
-						role="tablist"
+			<nav aria-label="Workspace panels" className="rail" data-testid="rail">
+				<div className="rail__group">
+					{RAIL_PANELS.map((panel) => {
+						const Glyph = panel.icon;
+						const current = navOpen && sidebarTab === panel.id;
+						return (
+							<button
+								aria-controls="navigator"
+								aria-current={current ? "true" : undefined}
+								aria-expanded={current}
+								className="rail__item"
+								data-testid={`rail-${panel.id}`}
+								key={panel.id}
+								type="button"
+								onClick={() => selectPanel(panel.id)}
+							>
+								<Glyph aria-hidden="true" size={19} strokeWidth={1.75} />
+								<span>{panel.label}</span>
+							</button>
+						);
+					})}
+				</div>
+				<div className="rail__group rail__group--end">
+					<button
+						aria-label={`Local runtime, ${localRuntime.enabled ? "on" : "off"}`}
+						className="rail__item"
+						data-testid="rail-local-runtime"
+						type="button"
+						onClick={() => openDialog({ kind: "local-runtime" })}
 					>
-						<button
-							aria-selected={sidebarTab === "collections"}
-							className="sidebar-tab"
-							role="tab"
-							tabIndex={sidebarTab === "collections" ? 0 : -1}
-							type="button"
-							onClick={() => setSidebarTab("collections")}
-						>
-							<MaterialIcon size={18}>folder_open</MaterialIcon> Collections
-						</button>
-						<button
-							aria-selected={sidebarTab === "history"}
-							className="sidebar-tab"
-							role="tab"
-							tabIndex={sidebarTab === "history" ? 0 : -1}
-							type="button"
-							onClick={() => setSidebarTab("history")}
-						>
-							<MaterialIcon size={18}>history</MaterialIcon> History
-						</button>
-						<button
-							aria-selected={sidebarTab === "cookies"}
-							className="sidebar-tab"
-							role="tab"
-							tabIndex={sidebarTab === "cookies" ? 0 : -1}
-							type="button"
-							onClick={() => setSidebarTab("cookies")}
-						>
-							<MaterialIcon size={18}>cookie</MaterialIcon> Cookies
-						</button>
-						<button
-							aria-selected={sidebarTab === "examples"}
-							className="sidebar-tab"
-							role="tab"
-							tabIndex={sidebarTab === "examples" ? 0 : -1}
-							type="button"
-							onClick={() => setSidebarTab("examples")}
-						>
-							<MaterialIcon size={18}>bookmark</MaterialIcon> Examples
-						</button>
-					</div>
-					{workspaceRole === "VIEWER" && (
-						<p className="workspace-readonly-banner" role="status">
-							<MaterialIcon size={16}>visibility</MaterialIcon>
-							You have read-only access to {activeWorkspace?.name ?? "this workspace"}. You can inspect shared definitions and
-							requests, but you cannot change or run them.
-						</p>
-					)}
-					{sidebarTab === "collections" ? (
-						<CollectionsSidebar
-							activeCollectionId={activeTab?.collectionId ?? null}
-							activeRequestId={activeTab?.request.id ?? null}
-							can={workspaceCapabilities}
-							collections={collections}
-							collectionOrder={state.collectionOrder}
-							loading={loadingCollections}
-							onDeleteCollection={(collection) => openDialog({ kind: "delete-collection", collection })}
-							onDeleteFolder={(collection, folder) =>
-								openDialog({
-									kind: "delete-folder",
-									collection,
-									folder,
-									message: `Delete "${folder.name}"? Requests inside it will move to the collection root.`,
+						<Server aria-hidden="true" size={19} strokeWidth={1.75} />
+						<span aria-hidden="true">Runtime</span>
+						{localRuntime.enabled && <span aria-hidden="true" className="rail__dot" />}
+					</button>
+				</div>
+			</nav>
+			<div aria-hidden="true" className="navigator__scrim" onClick={() => setSidebarOpen(false)} />
+			<aside
+				aria-label="Workspace panel"
+				className="navigator"
+				data-testid="navigator"
+				id="navigator"
+				inert={!navOpen || undefined}
+				onKeyDown={(event) => {
+					if (event.key === "Escape" && isDrawer && sidebarOpen) setSidebarOpen(false);
+				}}
+			>
+				{workspaceRole === "VIEWER" && (
+					<Notice className="navigator__readonly" icon={Eye} tone="neutral">
+						<span data-testid="workspace-readonly">
+							You can view {activeWorkspace?.name ?? "this workspace"}, but you cannot change or run its requests.
+						</span>
+					</Notice>
+				)}
+				{sidebarTab === "collections" ? (
+					<CollectionsSidebar
+						activeCollectionId={activeTab?.collectionId ?? null}
+						activeRequestId={activeTab?.request.id ?? null}
+						can={workspaceCapabilities}
+						collections={collections}
+						collectionOrder={state.collectionOrder}
+						loading={loadingCollections}
+						onDeleteCollection={(collection) => openDialog({ kind: "delete-collection", collection })}
+						onDeleteFolder={(collection, folder) =>
+							openDialog({
+								kind: "delete-folder",
+								collection,
+								folder,
+								message: `Delete "${folder.name}"? Requests inside it will move to the collection root.`,
+							})
+						}
+						onDeleteRequest={(collection, requestId) =>
+							runAggregateEdit(collection, (item) => removeRequest(item, requestId))
+						}
+						onDuplicateCollection={(collection) => openDialog({ kind: "duplicate-collection", collection })}
+						onEditCollection={(collection) => openDialog({ kind: "collection-settings", collection })}
+						onDuplicateFolder={(collection, folder) =>
+							runAggregateEdit(collection, (item) => duplicateFolder(item, folder.id)).then((ok) => {
+								if (ok) toast("Folder duplicated.");
+							})
+						}
+						onDuplicateRequest={(collection, requestId) =>
+							runAggregateEdit(collection, (item) => duplicateRequest(item, requestId)).then((ok) => {
+								if (ok) toast("Request duplicated.");
+							})
+						}
+						onMoveFolder={(collection, folderId, delta) =>
+							runAggregateEdit(collection, (item) => moveFolder(item, folderId, delta))
+						}
+						onMoveRequest={(collection, requestId, delta) =>
+							runAggregateEdit(collection, (item) => moveRequest(item, requestId, delta))
+						}
+						onMoveRequestToFolder={(collection, requestId, folderId) =>
+							runAggregateEdit(collection, (item) => moveRequestToFolder(item, requestId, folderId))
+						}
+						onOpenVersions={(collection) =>
+							setVersionsDialog({
+								resourceType: "collection",
+								resourceId: collection._id,
+								resourceName: collection.name,
+								currentRevision: collection.revision,
+							})
+						}
+						onNewCollection={() => openDialog({ kind: "new-collection" })}
+						onNewFolder={(collection) => openDialog({ kind: "new-folder", collection })}
+						onOpenCollection={openCollection}
+						onOpenDocs={(collection) => setDocsCollectionId(collection._id)}
+						onOpenRequest={openRequest}
+						onRenameCollection={(collection) => openDialog({ kind: "rename-collection", collection })}
+						onRenameFolder={(collection, folder) => openDialog({ kind: "rename-folder", collection, folder })}
+						onReorderCollection={(collectionId, delta) => {
+							const order = [...state.collectionOrder];
+							const index = order.indexOf(collectionId);
+							const target = index + delta;
+							if (index === -1 || target < 0 || target >= order.length) return;
+							[order[index], order[target]] = [order[target], order[index]];
+							savePreferences({ collectionOrder: order });
+						}}
+						onRunCollection={(collection) => {
+							setRunner({ collection, folderId: null });
+							setSidebarOpen(false);
+						}}
+						onRunFolder={(collection, folder) => {
+							setRunner({ collection, folderId: folder.id });
+							setSidebarOpen(false);
+						}}
+					/>
+				) : sidebarTab === "history" ? (
+					<HistoryPanel
+						compareBaseId={comparisonBaseId}
+						refreshToken={historyRefresh}
+						onAnalyze={analyzeHistoryEntry}
+						onClear={clearHistory}
+						onCompare={compareHistoryEntry}
+						onDelete={deleteHistoryEntry}
+						onInvestigate={(executionId) => openInvestigation(executionId)}
+						onWhy={openWhyInspector}
+						onOpen={openHistoryEntry}
+						onResend={resendHistoryEntry}
+						onSaveAs={(executionId) =>
+							historyApi
+								.get(executionId)
+								.then((record) => {
+									const request = materializeReplayRequest(record);
+									if (!request) {
+										toast(
+											"This history entry was recorded before replayable request snapshots and cannot be saved.",
+											"error",
+										);
+										return;
+									}
+									openDialog({ kind: "save-request", tabId: null, request });
 								})
-							}
-							onDeleteRequest={(collection, requestId) =>
-								runAggregateEdit(collection, (item) => removeRequest(item, requestId))
-							}
-							onDuplicateCollection={(collection) => openDialog({ kind: "duplicate-collection", collection })}
-							onEditCollection={(collection) => openDialog({ kind: "collection-settings", collection })}
-							onDuplicateFolder={(collection, folder) =>
-								runAggregateEdit(collection, (item) => duplicateFolder(item, folder.id)).then((ok) => {
-									if (ok) toast("Folder duplicated.");
-								})
-							}
-							onDuplicateRequest={(collection, requestId) =>
-								runAggregateEdit(collection, (item) => duplicateRequest(item, requestId)).then((ok) => {
-									if (ok) toast("Request duplicated.");
-								})
-							}
-							onMoveFolder={(collection, folderId, delta) =>
-								runAggregateEdit(collection, (item) => moveFolder(item, folderId, delta))
-							}
-							onMoveRequest={(collection, requestId, delta) =>
-								runAggregateEdit(collection, (item) => moveRequest(item, requestId, delta))
-							}
-							onMoveRequestToFolder={(collection, requestId, folderId) =>
-								runAggregateEdit(collection, (item) => moveRequestToFolder(item, requestId, folderId))
-							}
-							onOpenVersions={(collection) =>
-								setVersionsDialog({
-									resourceType: "collection",
-									resourceId: collection._id,
-									resourceName: collection.name,
-									currentRevision: collection.revision,
-								})
-							}
-							onNewCollection={() => openDialog({ kind: "new-collection" })}
-							onNewFolder={(collection) => openDialog({ kind: "new-folder", collection })}
-							onOpenCollection={openCollection}
-							onOpenDocs={(collection) => setDocsCollectionId(collection._id)}
-							onOpenRequest={openRequest}
-							onRenameCollection={(collection) => openDialog({ kind: "rename-collection", collection })}
-							onRenameFolder={(collection, folder) => openDialog({ kind: "rename-folder", collection, folder })}
-							onReorderCollection={(collectionId, delta) => {
-								const order = [...state.collectionOrder];
-								const index = order.indexOf(collectionId);
-								const target = index + delta;
-								if (index === -1 || target < 0 || target >= order.length) return;
-								[order[index], order[target]] = [order[target], order[index]];
-								savePreferences({ collectionOrder: order });
-							}}
-							onRunCollection={(collection) => {
-								setRunner({ collection, folderId: null });
-								setSidebarOpen(false);
-							}}
-							onRunFolder={(collection, folder) => {
-								setRunner({ collection, folderId: folder.id });
-								setSidebarOpen(false);
-							}}
-						/>
-					) : sidebarTab === "history" ? (
-						<HistoryPanel
-							compareBaseId={comparisonBaseId}
-							refreshToken={historyRefresh}
-							onAnalyze={analyzeHistoryEntry}
-							onClear={clearHistory}
-							onCompare={compareHistoryEntry}
-							onDelete={deleteHistoryEntry}
-							onInvestigate={(executionId) => openInvestigation(executionId)}
-							onWhy={openWhyInspector}
-							onOpen={openHistoryEntry}
-							onResend={resendHistoryEntry}
-							onSaveAs={(executionId) =>
-								historyApi
-									.get(executionId)
-									.then((record) => {
-										const request = materializeReplayRequest(record);
-										if (!request) {
-											toast(
-												"This history entry was recorded before replayable request snapshots and cannot be saved.",
-												"error",
-											);
-											return;
-										}
-										openDialog({ kind: "save-request", tabId: null, request });
-									})
-									.catch((error) => toast(error.message, "error"))
-							}
-						/>
-					) : sidebarTab === "cookies" ? (
-						<CookiePanel refreshToken={historyRefresh} />
-					) : sidebarTab === "reviews" ? (
-						<ReviewsPanel
-							liveTick={workspaceActivityVersion}
-							profileId={profile?._id ?? null}
-							role={workspaceRole}
-							workspaceId={activeWorkspaceId}
-							promotionSeed={reviewPromotion}
-							onPromotionConsumed={() => setReviewPromotion(null)}
-							onToast={toast}
-						/>
-					) : (
-						<ExamplesPanel
-							refreshToken={examplesVersion}
-							onChanged={() => setExamplesVersion((current) => current + 1)}
-							onCopyMockUrl={copyMockUrl}
-							onCreate={() => setExampleDialog({ mode: "manual", example: null })}
-							onDelete={deleteExample}
-							onEdit={(example) => setExampleDialog({ mode: "edit", example })}
-						/>
-					)}
-				</aside>
-				<main className="workspace">
-					<div className="request-tabs">
-						<div
-							aria-label="Open requests"
-							className="request-tab-list"
-							onKeyDown={tabs.onKeyDown}
-							ref={tabs.listRef}
-							role="tablist"
-						>
-							{state.tabs.map((tab) => (
-								<div
-									aria-selected={tab.id === state.activeTabId}
-									className="request-tab"
-									key={tab.id}
-									role="tab"
-									tabIndex={tab.id === state.activeTabId ? 0 : -1}
-									onClick={() => dispatch({ type: "draft/focus", tabId: tab.id })}
-									onKeyDown={(event) => {
-										if (event.key === "Enter") {
-											event.preventDefault();
-											dispatch({ type: "draft/focus", tabId: tab.id });
-											return;
-										}
-										if (tabKeyIntent(event.key) === "close") {
-											event.preventDefault();
-											closeTab(tab.id);
-										}
+								.catch((error) => toast(error.message, "error"))
+						}
+					/>
+				) : sidebarTab === "cookies" ? (
+					<CookiePanel refreshToken={historyRefresh} />
+				) : sidebarTab === "reviews" ? (
+					<ReviewsPanel
+						liveTick={workspaceActivityVersion}
+						profileId={profile?._id ?? null}
+						role={workspaceRole}
+						workspaceId={activeWorkspaceId}
+						promotionSeed={reviewPromotion}
+						onPromotionConsumed={() => setReviewPromotion(null)}
+						onToast={toast}
+					/>
+				) : (
+					<ExamplesPanel
+						refreshToken={examplesVersion}
+						onChanged={() => setExamplesVersion((current) => current + 1)}
+						onCopyMockUrl={copyMockUrl}
+						onCreate={() => setExampleDialog({ mode: "manual", example: null })}
+						onDelete={deleteExample}
+						onEdit={(example) => setExampleDialog({ mode: "edit", example })}
+					/>
+				)}
+			</aside>
+			<main className="workbench" id="workbench" tabIndex={-1}>
+				<div className="tabstrip">
+					<div aria-label="Open requests" className="tabstrip__list" onKeyDown={tabs.onKeyDown} ref={tabs.listRef} role="tablist">
+						{state.tabs.map((tab) => (
+							<div
+								aria-selected={tab.id === state.activeTabId}
+								className="tabstrip__tab"
+								data-testid="request-tab"
+								key={tab.id}
+								role="tab"
+								tabIndex={tab.id === state.activeTabId ? 0 : -1}
+								title={tab.name}
+								onClick={() => dispatch({ type: "draft/focus", tabId: tab.id })}
+								onKeyDown={(event) => {
+									if (event.key === "Enter") {
+										event.preventDefault();
+										dispatch({ type: "draft/focus", tabId: tab.id });
+										return;
+									}
+									if (tabKeyIntent(event.key) === "close") {
+										event.preventDefault();
+										closeTab(tab.id);
+									}
+								}}
+							>
+								<MethodTag method={tab.request.method} />
+								<span className="tabstrip__name">{tab.name}</span>
+								{tab.dirty && <span aria-label="Unsaved changes" className="tabstrip__dirty" data-testid="dirty-dot" role="img" />}
+								<button
+									aria-label={`Close ${tab.name}`}
+									className="tabstrip__close"
+									tabIndex={-1}
+									type="button"
+									onClick={(event) => {
+										event.stopPropagation();
+										closeTab(tab.id);
 									}}
 								>
-									<span className={`method-tag ${tab.request.method.toLowerCase()}`}>{tab.request.method}</span>
-									<span>{tab.name}</span>
-									{tab.dirty && <span aria-label="Unsaved changes" className="dirty-dot" />}
-									<button
-										aria-label={`Close ${tab.name}`}
-										className="request-tab-close"
-										tabIndex={-1}
-										type="button"
-										onClick={(event) => {
-											event.stopPropagation();
-											closeTab(tab.id);
-										}}
-									>
-										<MaterialIcon size={14}>close</MaterialIcon>
-									</button>
-								</div>
-							))}
-						</div>
-						<button
-							aria-label="New request"
-							className="icon-button"
-							type="button"
-							onClick={() => openDraftTab(createDraftTab())}
-						>
-							<MaterialIcon size={20}>add</MaterialIcon>
-						</button>
+									<X aria-hidden="true" size={14} strokeWidth={1.75} />
+								</button>
+							</div>
+						))}
 					</div>
-					{activeTab ? (
-						<div className="request-pane" ref={splitContainer}>
-							<div className="request-pane-top" style={{ flexBasis: `${split.ratio * 100}%` }}>
-								{activeTab.collectionId && remoteNotices[`collection:${activeTab.collectionId}`] && (
+					<IconButton className="tabstrip__new" data-testid="new-request" icon={Plus} label="New request" size="sm" onClick={() => openDraftTab(createDraftTab())} />
+					<IconButton className="tabstrip__new" icon={ClipboardPaste} label="Import cURL" size="sm" onClick={() => openDialog({ kind: "import-curl" })} />
+				</div>
+				{activeTab ? (
+					<div
+						className="trace"
+						data-sending={["running", "reconciling"].includes(activeTab.status) ? "true" : undefined}
+						data-testid="trace"
+						ref={splitContainer}
+					>
+						<section
+							aria-label="Request"
+							className="trace__stage trace__stage--request"
+							data-state={activeTab.dirty ? "dirty" : "saved"}
+							style={{ flexBasis: `${split.ratio * 100}%` }}
+						>
+							<div aria-hidden="true" className="trace__gutter">
+								<span className="trace__node" />
+							</div>
+							<div className="trace__content">
+								{activeRemoteNotice && (
 									<RemoteChangeBanner
-										actorName={remoteNotices[`collection:${activeTab.collectionId}`].actorName}
-										resourceName={remoteNotices[`collection:${activeTab.collectionId}`].resourceName}
-										revision={remoteNotices[`collection:${activeTab.collectionId}`].revision}
+										actorName={activeRemoteNotice.actorName}
+										resourceName={activeRemoteNotice.resourceName}
+										revision={activeRemoteNotice.revision}
 										onCompare={() => {
 											const collection = collections.find((item) => item._id === activeTab.collectionId);
 											setVersionsDialog({
@@ -1967,20 +2069,10 @@ export default function App() {
 												currentRevision: collection?.revision ?? activeTab.collectionRevision,
 											});
 										}}
-										onKeepEditing={() =>
-											setRemoteNotices((current) => {
-												const next = { ...current };
-												delete next[`collection:${activeTab.collectionId}`];
-												return next;
-											})
-										}
+										onKeepEditing={() => dismissRemoteNotice(activeTab.collectionId)}
 										onReload={async () => {
 											await reloadCollection(activeTab.collectionId, activeTab.id);
-											setRemoteNotices((current) => {
-												const next = { ...current };
-												delete next[`collection:${activeTab.collectionId}`];
-												return next;
-											});
+											dismissRemoteNotice(activeTab.collectionId);
 										}}
 									/>
 								)}
@@ -2001,43 +2093,63 @@ export default function App() {
 									}}
 									onChange={updateDraft}
 									onExport={() => openDialog({ kind: "code-snippet" })}
-									onOverrideChange={(override) =>
-										setAuthOverrides((current) => ({ ...current, [activeTab.id]: override }))
-									}
+									onOverrideChange={(override) => setAuthOverrides((current) => ({ ...current, [activeTab.id]: override }))}
 									onSave={saveDraft}
 									onSend={["running", "reconciling"].includes(activeTab.status) ? cancel : send}
 								/>
-								{localRuntime.enabled && (
-									<div className="status-banner warning" role="status">
-										<MaterialIcon size={16}>warning</MaterialIcon>
-										{activeLocalHost
-											? `This request targets ${activeLocalHost}, an approved Local Runtime host, and is sent from this server.`
-											: "Local Runtime is on. Only requests to approved local hosts use local access."}
-									</div>
-								)}
-								{activeTab.status === "reconciling" && (
-									<div className="status-banner warning" role="status">
-										<span className="spinner" />
-										Checking whether this send was recorded before the connection dropped…
-									</div>
-								)}
-								{activeTab.dirty && (
-									<div className="status-banner" role="status">
-										<MaterialIcon size={16}>edit</MaterialIcon>Unsaved changes. Ctrl/Cmd+S saves into the collection.
+								{(localRuntime.enabled || activeTab.status === "reconciling" || activeTab.dirty) && (
+									<div className="trace__status">
+										{localRuntime.enabled && (
+											<Notice icon={Server} tone="warn">
+												{activeLocalHost
+													? `This request goes to ${activeLocalHost}, an approved local host. This server sends it.`
+													: "Local runtime is on. Only requests to approved local hosts use local access."}
+											</Notice>
+										)}
+										{activeTab.status === "reconciling" && (
+											<Notice icon={null} tone="info">
+												<span className="row">
+													<Spinner size={14} />
+													Checking whether History recorded this send before the connection dropped.
+												</span>
+											</Notice>
+										)}
+										{activeTab.dirty && (
+											<p className="trace__hint" data-testid="unsaved-hint" role="status">
+												Unsaved changes.{" "}
+												{activeTab.collectionId ? (
+													<>
+														Press <Kbd>{MOD_KEY}</Kbd> <Kbd>S</Kbd> to save to {activeTab.collectionName ?? "the collection"}.
+													</>
+												) : (
+													<>
+														Press <Kbd>{MOD_KEY}</Kbd> <Kbd>S</Kbd> to save to a collection.
+													</>
+												)}
+											</p>
+										)}
 									</div>
 								)}
 							</div>
-							<div
-								aria-label="Resize request and response panes"
-								aria-orientation="horizontal"
-								className="pane-splitter"
-								onKeyDown={split.onKeyDown}
-								onPointerDown={split.onPointerDown}
-								role="separator"
-								tabIndex={0}
-								title="Drag to resize. Arrow keys adjust; Enter resets."
-							/>
-							<div className="request-pane-bottom">
+						</section>
+						<div
+							aria-label="Resize request and response"
+							aria-orientation="horizontal"
+							aria-valuemax={100}
+							aria-valuemin={0}
+							aria-valuenow={Math.round(split.ratio * 100)}
+							className="splitter"
+							onKeyDown={split.onKeyDown}
+							onPointerDown={split.onPointerDown}
+							role="separator"
+							tabIndex={0}
+							title="Drag to resize. Arrow keys adjust. Enter resets."
+						/>
+						<section aria-label="Response" className="trace__stage trace__stage--response" data-state={responseState(activeTab.result)}>
+							<div aria-hidden="true" className="trace__gutter">
+								<span className="trace__node" />
+							</div>
+							<div className="trace__content">
 								<ExampleActions
 									busy={mockBusy}
 									canSave={Boolean(activeTab.result?.response)}
@@ -2052,26 +2164,48 @@ export default function App() {
 								<MockResultBanner mock={activeTab.result?.mock ?? null} onCopyMockUrl={copyMockUrl} />
 								{responsePanel(activeTab.result)}
 							</div>
-						</div>
-					) : (
-						<section className="workspace-empty">
-							<span className="empty-illustration">
-								<MaterialIcon size={30}>send</MaterialIcon>
-							</span>
-							<h2>Start a request</h2>
-							<p>
-								Open a saved request from a collection, or create a scratch request to explore the seeded local demo target
-								at <code>http://127.0.0.1:8000/demo/v1</code>.
-							</p>
-							<div>
-								<button className="primary-button" type="button" onClick={() => openDraftTab(createDraftTab())}>
-									New request
-								</button>
-							</div>
 						</section>
-					)}
-				</main>
-			</div>
+					</div>
+				) : (
+					<section aria-labelledby="start-title" className="start" data-testid="workspace-empty">
+						<span className="start__mark">
+							<TracerMark size={36} />
+						</span>
+						<h1 className="start__title" id="start-title">
+							Start a request
+						</h1>
+						<p className="start__body">
+							Open a saved request from a collection, or start a new one. The local demo API answers at{" "}
+							<code>http://127.0.0.1:8000/demo/v1</code>.
+						</p>
+						<div className="start__actions">
+							<Button data-testid="start-new-request" icon={Plus} variant="primary" onClick={() => openDraftTab(createDraftTab())}>
+								New request
+							</Button>
+							<Button icon={ClipboardPaste} onClick={() => openDialog({ kind: "import-curl" })}>
+								Import cURL
+							</Button>
+						</div>
+						<dl className="start__keys">
+							<dt>
+								<Kbd>{MOD_KEY}</Kbd>
+								<Kbd>K</Kbd>
+							</dt>
+							<dd>Search requests and commands</dd>
+							<dt>
+								<Kbd>{MOD_KEY}</Kbd>
+								<Kbd>Enter</Kbd>
+							</dt>
+							<dd>Send the request</dd>
+							<dt>
+								<Kbd>{MOD_KEY}</Kbd>
+								<Kbd>S</Kbd>
+							</dt>
+							<dd>Save to the collection</dd>
+						</dl>
+					</section>
+				)}
+			</main>
 			{dialogNode}
 			{docsCollection && <DocsView collection={docsCollection} onClose={() => setDocsCollectionId(null)} />}
 			{dialog?.kind === "environments" && (
@@ -2112,21 +2246,25 @@ export default function App() {
 					onSave={saveLocalRuntime}
 				/>
 			)}
-			<div aria-live="polite" className="toast-region">
-				{toasts.map((item) => (
-					<div className={`toast ${item.tone}`} key={item.id}>
-						<MaterialIcon size={16}>
-							{item.tone === "error"
-								? "error"
-								: item.tone === "warning"
-									? "warning"
-									: item.tone === "success"
-										? "check"
-										: "info"}
-						</MaterialIcon>
-						<span>{item.message}</span>
-					</div>
-				))}
+			{paletteOpen && (
+				<CommandPalette
+					actions={paletteActions}
+					collections={collections}
+					onClose={() => setPaletteOpen(false)}
+					onOpenRequest={openRequest}
+				/>
+			)}
+			<div aria-live="polite" className="toasts" data-testid="toasts">
+				{toasts.map((item) => {
+					const tone = TOAST_TONES[item.tone] ?? TOAST_TONES.info;
+					const Glyph = tone.icon;
+					return (
+						<div className={`toast toast--${tone.name}`} data-testid="toast" data-tone={tone.name} key={item.id} role={tone.name === "fail" ? "alert" : undefined}>
+							<Glyph aria-hidden="true" size={16} strokeWidth={1.75} />
+							<span>{item.message}</span>
+						</div>
+					);
+				})}
 			</div>
 		</div>
 	);

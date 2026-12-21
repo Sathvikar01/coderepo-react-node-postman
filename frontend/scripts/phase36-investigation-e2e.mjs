@@ -14,7 +14,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const CDP = process.env.P36_CDP ?? "http://127.0.0.1:9222";
+const CDP = process.env.CDP_URL ?? process.env.P36_CDP ?? "http://127.0.0.1:9222";
 const APP = "http://127.0.0.1:3000";
 // The seeded "local" demo dataset requires the documented local demo bearer token.
 // It is read from the repository's own backend/.env so no literal is committed here.
@@ -236,15 +236,60 @@ async function createCollectionWithRequests(name, requests) {
 	return collectionId;
 }
 
-async function ensureCollectionsPanel() {
-	const visible = await evaluate(
-		"(() => [...document.querySelectorAll('.tree-label')].some((label) => label.getClientRects().length > 0))()",
+async function clickRail(id) {
+	// Clicking the current rail item closes the side panel, so click only when it is not current.
+	const selector = '[data-testid="rail-' + id + '"]';
+	const ok = await evaluate(
+		"(() => { const node = document.querySelector(" +
+			JSON.stringify(selector) +
+			"); if (!node || node.getClientRects().length === 0) return false; if (node.getAttribute('aria-current') !== 'true') node.click(); return true; })()",
 	);
-	if (!visible) await click('[aria-label="Open collections"]', "Collections rail");
+	if (!ok) throw new Error("Could not click rail " + id);
+	await retry(() => evaluate("document.querySelector(" + JSON.stringify(selector) + ")?.getAttribute('aria-current') === 'true'"), "rail " + id + " current");
+}
+
+async function clickMenuItem(triggerSelector, itemText) {
+	await click(triggerSelector, "menu " + triggerSelector);
 	await retry(
-		() => evaluate("document.querySelector('.sidebar-tab[aria-selected=true]')?.textContent.includes('Collections')"),
-		"Collections tab",
+		() =>
+			evaluate(
+				"(() => { const target = " +
+					JSON.stringify(itemText) +
+					"; const node = [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((item) => !item.disabled && item.textContent.trim() === target); if (!node) return false; node.click(); return true; })()",
+			),
+		"menu item " + itemText,
 	);
+}
+
+// History row actions live in a row menu now. This opens each row menu, reads its items and
+// closes it again. With `click`, it selects `item` in the first row (that contains `needle`)
+// whose menu offers it. The row status is read from the status cell, because the row text
+// runs the path and the status code together.
+async function historyRowMenus({ needle = null, item = null, click: select = false, status = null } = {}) {
+	await clickRail("history");
+	await retry(() => evaluate("document.querySelector('[data-testid=history-item]') !== null"), "history entries");
+	return evaluate(
+		"(async () => { const needle = " +
+			JSON.stringify(needle) +
+			"; const wanted = " +
+			JSON.stringify(item) +
+			"; const select = " +
+			JSON.stringify(select) +
+			"; const statusRe = " +
+			(status ? status.toString() : "null") +
+			"; const pause = () => new Promise((resolve) => setTimeout(resolve, 30)); const out = []; for (const row of document.querySelectorAll('[data-testid=history-item]')) { const text = row.textContent; const rowStatus = row.querySelector('.history__status')?.textContent.trim() ?? ''; if (needle && !text.includes(needle)) continue; if (statusRe && !statusRe.test(rowStatus)) continue; const trigger = row.querySelector('[aria-haspopup=menu]'); if (!trigger) { out.push({ text, status: rowStatus, items: [] }); continue; } trigger.click(); let nodes = []; for (let i = 0; i < 40 && nodes.length === 0; i++) { await pause(); nodes = [...row.querySelectorAll('[role=menu] [role=menuitem]')]; } const items = nodes.map((n) => n.textContent.trim()); if (select && wanted && items.includes(wanted)) { nodes.find((n) => n.textContent.trim() === wanted).click(); return { clicked: true, text, status: rowStatus, items }; } trigger.click(); for (let i = 0; i < 40 && row.querySelector('[role=menu]'); i++) await pause(); out.push({ text, status: rowStatus, items }); } return select ? { clicked: false, rows: out.length } : out; })()",
+	);
+}
+
+async function clickHistoryRowItem(options, label) {
+	const result = await historyRowMenus({ ...options, click: true });
+	if (!result?.clicked) throw new Error("No history row for " + label + " (" + JSON.stringify(result) + ")");
+	return result;
+}
+
+async function ensureCollectionsPanel() {
+	await clickRail("collections");
+	await retry(() => evaluate("document.querySelector('[data-testid=navigator] [data-testid=tree-label]') !== null"), "Collections tab");
 }
 
 async function openRequestFromCollections(collectionName, requestName) {
@@ -252,33 +297,33 @@ async function openRequestFromCollections(collectionName, requestName) {
 	await retry(
 		() =>
 			evaluate(
-				"(() => { const label = [...document.querySelectorAll('.tree-label')].find((n) => n.textContent.trim().includes(" +
+				"(() => { const row = [...document.querySelectorAll('[data-testid=tree-row]')].find((n) => !n.closest('[data-testid=tree-request]') && n.querySelector('[data-testid=tree-label]')?.textContent.trim().includes(" +
 					JSON.stringify(collectionName) +
-					") && n.getClientRects().length > 0); if (!label) return false; label.click(); return true; })()",
+					") && n.getClientRects().length > 0); if (!row) return false; const twisty = row.querySelector('[aria-expanded]'); if (twisty && twisty.getAttribute('aria-expanded') !== 'true') twisty.click(); else if (!twisty) row.querySelector('[data-testid=tree-label]').click(); return true; })()",
 			),
 		"collection row " + collectionName,
 	);
 	await retry(
 		() =>
 			evaluate(
-				"(() => { const node = [...document.querySelectorAll('.tree-label, .request-tree-item, button')].find((n) => n.textContent.trim().includes(" +
+				"(() => { const node = [...document.querySelectorAll('[data-testid=tree-request] [data-testid=tree-label]')].find((n) => n.textContent.trim().includes(" +
 					JSON.stringify(requestName) +
 					") && n.getClientRects().length > 0); if (!node) return false; node.click(); return true; })()",
 			),
 		"request row " + requestName,
 	);
-	await waitFor('document.querySelector(".request-builder") !== null', "request builder");
+	await waitFor('document.querySelector("[data-testid=request-builder]") !== null', "request builder");
 }
 
 async function sendAndWait(terminal = true) {
-	await click(".send-button", "Send");
-	if (terminal) await waitFor('document.querySelector(".response-toolbar") !== null', "terminal send result", 30000);
+	await click("[data-testid=send-button]", "Send");
+	if (terminal) await waitFor('document.querySelector("[data-testid=response-toolbar]") !== null', "terminal send result", 30000);
 }
 
 async function openInvestigationFromResponseArea() {
-	await retry(() => evaluate("[...document.querySelectorAll('.response-area button')].some((b) => b.textContent.includes('Investigate failure'))"), "Investigate failure button");
+	await retry(() => evaluate("[...document.querySelectorAll('[data-testid=response] button')].some((b) => b.textContent.includes('Investigate failure'))"), "Investigate failure button");
 	const labelOk = await evaluate(
-		"[...document.querySelectorAll('.response-area button')].some((b) => b.textContent.trim() === 'Investigate failure')",
+		"[...document.querySelectorAll('[data-testid=response] button')].some((b) => b.textContent.trim() === 'Investigate failure')",
 	);
 	if (!labelOk) throw new Error("Workspace entry point is not labelled \"Investigate failure\"");
 	await clickButtonText("Investigate failure");
@@ -286,6 +331,13 @@ async function openInvestigationFromResponseArea() {
 }
 
 const dialogText = () => evaluate("document.querySelector('dialog[open]')?.textContent || ''");
+
+// The new view shows the revert probe as a fact pair ("Change reverted" / "Failure disappeared")
+// under the verified-cause question, instead of one "reverted → failure disappeared" line.
+const revertRemovesFailure = () =>
+	evaluate(
+		"(() => { const section = [...document.querySelectorAll('dialog[open] [data-testid=recorder-question]')].find((n) => n.textContent.includes('What was experimentally verified to cause it?')); if (!section) return false; return [...section.querySelectorAll('dt')].some((dt) => dt.textContent.trim() === 'Change reverted' && /^Failure disappeared/.test(dt.nextElementSibling?.textContent.trim() || '')); })()",
+	);
 
 async function waitForInvestigationComplete(timeout = 60000) {
 	await waitFor(
@@ -356,10 +408,10 @@ for (let attempt = 0; attempt < 3 && !loginReady; attempt += 1) {
 if (!loginReady) throw new Error("login screen never appeared");
 await setInput("#workspace-email", "alex.morgan@example.test");
 await setInput("#workspace-password", "password123");
-await evaluate('document.querySelector(".workspace-login-card form").requestSubmit(); true');
+await evaluate('document.querySelector("[data-testid=sign-in] form").requestSubmit(); true');
 await waitFor('[...document.querySelectorAll("button")].some((node) => node.getAttribute("aria-label")?.startsWith("Continue as"))', "profile picker");
 await click('[aria-label^="Continue as"]', "profile");
-await waitFor('document.querySelector(".app-shell") !== null', "workspace");
+await waitFor('document.querySelector("[data-testid=app-shell]") !== null', "workspace");
 pass("login -> profile -> workspace");
 
 /* ------------------------------------------------------------------ S2 setup */
@@ -402,16 +454,16 @@ await createCollectionWithRequests("P36 Cancel", [
 pass("seeded five investigation scenario collections through the real collections API");
 // The app fetches the collection tree at boot, so reload to pick up the API-created data.
 await call("Page.navigate", { url: APP });
-await waitFor('document.querySelector(".app-shell") !== null', "workspace after reload", 40000);
-await retry(() => evaluate("document.querySelector('.tree-label') !== null || true"), "sidebar settled");
+await waitFor('document.querySelector("[data-testid=app-shell]") !== null', "workspace after reload", 40000);
+await retry(() => evaluate("document.querySelector('[data-testid=tree-label]') !== null || true"), "sidebar settled");
 await sleep(400);
 
 /* ---------------------------------- S3 workspace entry + verified-cause run */
 await openRequestFromCollections("P36 Investigation", "Debug endpoint");
 await sendAndWait();
-const status200 = await evaluate("document.querySelector('.response-area')?.textContent.includes('200') || false");
+const status200 = await evaluate("document.querySelector('[data-testid=response]')?.textContent.includes('200') || false");
 if (!status200) throw new Error("Good run did not return 200");
-const investigateOnSuccess = await evaluate("[...document.querySelectorAll('.response-area button')].some((b) => b.textContent.includes('Investigate'))");
+const investigateOnSuccess = await evaluate("[...document.querySelectorAll('[data-testid=response] button')].some((b) => b.textContent.includes('Investigate'))");
 if (investigateOnSuccess) throw new Error("Investigate entry point appeared on a successful result");
 pass("workspace shows no Investigate entry point on a successful execution");
 
@@ -423,7 +475,7 @@ pass("workspace failure exposes the labelled \"Investigate failure\" entry point
 /* ------------------------------ S4 investigation run + truthful evidence UI */
 {
 	await waitFor('document.querySelector("button[data-autofocus]") !== null', "investigation pre-start card", 15000).catch(async (error) => {
-		const state = await evaluate(`(() => ({ dialog: (document.querySelector('dialog[open]') || {}).textContent, body: document.body.textContent.replace(/\s+/g, ' ').slice(0, 200), appShell: Boolean(document.querySelector('.app-shell')), fetches: (window.__p36FetchLog || []).slice(-6) }))()`);
+		const state = await evaluate(`(() => ({ dialog: (document.querySelector('dialog[open]') || {}).textContent, body: document.body.textContent.replace(/\s+/g, ' ').slice(0, 200), appShell: Boolean(document.querySelector('[data-testid=app-shell]')), fetches: (window.__p36FetchLog || []).slice(-6) }))()`);
 		console.log("DEBUG pre-start state:", JSON.stringify(state));
 		console.log("DEBUG runtime errors:", JSON.stringify(runtimeErrors.slice(-6)));
 		throw error;
@@ -445,7 +497,7 @@ await waitForInvestigationComplete();
 	if (!text.includes("Verified cause") || !text.includes("Unverified differences")) throw new Error("Truthfulness badges missing");
 	if (!text.includes("Failure begins between passing run")) throw new Error("Regression boundary not resolved: " + text.slice(0, 400));
 	if (!text.includes("chronological evidence only")) throw new Error("Boundary disclaimer missing");
-	if (!/reverted → failure disappeared/.test(text)) throw new Error("Verified-cause evidence line missing");
+	if (!(await revertRemovesFailure())) throw new Error("Verified-cause evidence line missing");
 	if (!/Removed \d+ of \d+/.test(text)) throw new Error("Minimization summary missing");
 	if (!text.includes("Available")) throw new Error("Capsule availability line missing");
 	assertNoPercentOrConfidence(text);
@@ -477,7 +529,7 @@ pass("auth-bearing export is redacted and documented when applicable");
 
 /* --------------------------- S5 passport/compare/minimize stay one click away */
 await clickButtonText("Open comparison");
-await waitFor('document.querySelector("dialog[open] .flight-recorder-dialog") !== null', "Flight Recorder comparison");
+await waitFor('document.querySelector("dialog[open] [data-testid=flight-recorder]") !== null', "Flight Recorder comparison");
 {
 	const text = await dialogText();
 	if (!text.includes("Compare")) throw new Error("Comparison did not open in the Flight Recorder");
@@ -512,7 +564,7 @@ pass("Compare and Passport open from the investigation without losing it (dialog
 	try {
 		await retry(
 			() =>
-				evaluate("[...document.querySelectorAll('.response-area button')].some((b) => b.textContent.includes('Investigate failure') && b === document.activeElement)"),
+				evaluate("[...document.querySelectorAll('[data-testid=response] button')].some((b) => b.textContent.includes('Investigate failure') && b === document.activeElement)"),
 			"focus returns to the entry point",
 			4000,
 		);
@@ -526,30 +578,26 @@ pass("Compare and Passport open from the investigation without losing it (dialog
 pass("keyboard: focus stays in the dialog, Escape closes it, focus returns to the entry point");
 
 /* ---------------------------------------------------- S7 history entry points */
-await clickButtonText("History");
-await retry(() => evaluate("document.querySelector('.history-item') !== null"), "history entries");
 {
-	const rows = await evaluate(
-		"(() => { const rows = [...document.querySelectorAll('.history-item')]; const find = (needle) => rows.find((r) => r.textContent.includes(needle)); const ok = rows.filter((r) => r.querySelector('button') && [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Investigate failure')); return { total: rows.length, investigable: ok.length, has200: rows.some((r) => /\\b200\\b/.test(r.textContent)), has500: rows.some((r) => /\\b500\\b/.test(r.textContent)) }; })()",
-	);
+	// Row actions moved into each row's menu, so read the menu items of every row.
+	const menus = await historyRowMenus();
+	const rows = {
+		total: menus.length,
+		investigable: menus.filter((row) => row.items.some((item) => item.includes("Investigate failure"))).length,
+		has200: menus.some((row) => /\b200\b/.test(row.status)),
+		has500: menus.some((row) => /\b500\b/.test(row.status)),
+	};
 	if (!rows.has500) throw new Error("History row for the failing run missing");
 	if (rows.investigable < 1) throw new Error("History failed row does not expose Investigate failure");
-	const exact = await evaluate(
-		"[...document.querySelectorAll('.history-item button')].filter((b) => b.textContent.trim() === 'Investigate failure').length",
-	);
+	const exact = menus.flatMap((row) => row.items).filter((item) => item === "Investigate failure").length;
 	if (exact < 1) throw new Error("History entry point label is not exactly \"Investigate failure\"");
 }
 pass("history failed rows expose the labelled entry point and successful rows do not");
 
 /* ------- S8 capsule export/import: unavailable state, secrets, dirty unsent drafts */
 async function openInvestigationFromDebugRow() {
-	await clickButtonText("History");
-	await retry(() => evaluate("document.querySelector('.history-item') !== null"), "history entries");
 	await retry(
-		() =>
-			evaluate(
-				"(() => { const rows = [...document.querySelectorAll('.history-item')]; const row = rows.find((r) => r.textContent.includes('Debug endpoint') && [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Investigate failure')); if (!row) return false; [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Investigate failure').click(); return true; })()",
-			),
+		async () => (await historyRowMenus({ needle: "Debug endpoint", item: "Investigate failure", click: true }))?.clicked,
 		"Debug endpoint failing history row",
 	);
 	await waitFor('document.querySelector("dialog[open]") !== null', "investigation dialog");
@@ -601,14 +649,14 @@ pass("exported Repro Capsule is versioned, secret-redacted, and documents requir
 		throw error;
 	}
 	await waitFor('document.querySelectorAll("dialog[open]").length === 0', "dialog closed after Open as draft");
-	await waitFor('document.querySelector(".dirty-dot") !== null', "dirty draft tab after Open as draft");
+	await waitFor('document.querySelector("[data-testid=dirty-dot]") !== null', "dirty draft tab after Open as draft");
 	const sentOrSaved = await evaluate(
 		"window.__p36FetchLog.slice(" +
 			logBefore +
 			").filter((entry) => entry.startsWith('POST /api/v1/executions') || entry.startsWith('POST /api/v1/collections') || entry.startsWith('PUT /api/v1/collections')).length",
 	);
 	if (sentOrSaved > 0) throw new Error("Open as draft triggered an automatic send or save");
-	const toast = await evaluate("[...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ')");
+	const toast = await evaluate("[...document.querySelectorAll('[data-testid=toast]')].map((t) => t.textContent).join(' | ')");
 	if (!toast.includes("unsent, unsaved")) throw new Error("Open as draft did not confirm the unsent/unsaved draft: " + toast);
 }
 pass("Open as draft imports through the normalized boundary as an unsent, dirty draft with no auto-send and no auto-save");
@@ -621,14 +669,14 @@ await waitForInvestigationComplete();
 	const logBefore = await evaluate("window.__p36FetchLog.length");
 	await clickButtonText("Open minimized draft");
 	await waitFor('document.querySelectorAll("dialog[open]").length === 0', "dialog closed after Open minimized draft");
-	await waitFor('document.querySelector(".dirty-dot") !== null', "dirty draft tab after Open minimized draft");
+	await waitFor('document.querySelector("[data-testid=dirty-dot]") !== null', "dirty draft tab after Open minimized draft");
 	const sentOrSaved = await evaluate(
 		"window.__p36FetchLog.slice(" +
 			logBefore +
 			").filter((entry) => entry.startsWith('POST /api/v1/executions') || entry.startsWith('POST /api/v1/collections') || entry.startsWith('PUT /api/v1/collections')).length",
 	);
 	if (sentOrSaved > 0) throw new Error("Open minimized draft triggered an automatic send or save");
-	const toast = await evaluate("[...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ')");
+	const toast = await evaluate("[...document.querySelectorAll('[data-testid=toast]')].map((t) => t.textContent).join(' | ')");
 	if (!toast.includes("unsent, unsaved")) throw new Error("Open minimized draft did not confirm the unsent/unsaved draft: " + toast);
 }
 pass("Open minimized draft opens an unsent, dirty draft with no auto-send and no auto-save");
@@ -636,22 +684,22 @@ pass("Open minimized draft opens an unsent, dirty draft with no auto-send and no
 /* ------------------------- S9 cancelled rows never expose the entry point */
 await openRequestFromCollections("P36 Cancel", "Timeout probe");
 await setInput('input[aria-label="Request URL"]', "http://127.0.0.1:8000/demo/v1/examples/delay/12000");
-await click(".send-button", "Send");
-await waitFor("document.querySelector('.send-button')?.textContent.includes('Cancel')", "cancel affordance", 5000);
-await click(".send-button", "Cancel in-flight send");
-await waitFor('document.querySelector(".response-area .status-pill") !== null', "cancelled result", 20000);
+await click("[data-testid=send-button]", "Send");
+await waitFor("document.querySelector('[data-testid=send-button]')?.textContent.includes('Cancel')", "cancel affordance", 5000);
+await click("[data-testid=send-button]", "Cancel in-flight send");
+await waitFor('document.querySelector("[data-testid=response] [data-testid=response-status]") !== null', "cancelled result", 20000);
 {
-	const text = await evaluate("document.querySelector('.response-area')?.textContent || ''");
+	const text = await evaluate("document.querySelector('[data-testid=response]')?.textContent || ''");
 	if (!/cancel/i.test(text)) throw new Error("Cancelled send did not render a cancelled result: " + text.slice(0, 200));
-	const hasEntry = await evaluate("[...document.querySelectorAll('.response-area button')].some((b) => b.textContent.includes('Investigate'))");
+	const hasEntry = await evaluate("[...document.querySelectorAll('[data-testid=response] button')].some((b) => b.textContent.includes('Investigate'))");
 	if (hasEntry) throw new Error("Cancelled result exposes the Investigate entry point");
 }
 pass("cancelled executions never expose the Investigate failure entry point");
 
 /* ---------------------------- S13 investigation cancellation via Phase 35 path */
 await openRequestFromCollections("P36 Runner", "Failing check");
-await click(".send-button", "Send");
-await waitFor('document.querySelector(".response-area .status-pill") !== null', "terminal send result", 30000);
+await click("[data-testid=send-button]", "Send");
+await waitFor('document.querySelector("[data-testid=response] [data-testid=response-status]") !== null', "terminal send result", 30000);
 await openInvestigationFromResponseArea();
 // Deterministic lifecycle through the real Phase 35 endpoints: the start call is real,
 // while a running status and the cancelled transition are served deterministically
@@ -708,17 +756,10 @@ await pressEscape();
 /* ------------------------------- S10 runner entry points and honest exclusions */
 async function runCollection(collectionName) {
 	await ensureCollectionsPanel();
-	await retry(
-		() =>
-			evaluate(
-				"(() => { const label = [...document.querySelectorAll('.tree-label')].find((n) => n.textContent.trim().includes(" +
-					JSON.stringify(collectionName) +
-					") && n.getClientRects().length > 0); if (!label) return false; label.focus(); const actions = label.parentElement.querySelector('.tree-actions button'); if (!actions || actions.getClientRects().length === 0) return false; actions.click(); return true; })()",
-			),
-		"collection menu " + collectionName,
-	);
-	await clickButtonText("Run collection");
-	await waitFor("document.body.textContent.includes('Run plan')", "runner dialog");
+	// The collection row menu ("Actions for <name>") holds "Run collection".
+	await clickMenuItem('[data-testid=tree-actions] [aria-label="Actions for ' + collectionName + '"]', "Run collection");
+	// The runner opens on its plan ("Requests" list) before the run starts.
+	await waitFor("document.querySelector('dialog[open] [data-testid=collection-runner] [aria-labelledby=runner-plan-title]') !== null", "runner dialog");
 	try {
 		await retry(
 			() =>
@@ -740,7 +781,7 @@ async function runCollection(collectionName) {
 await runCollection("P36 Runner");
 {
 	const stepInfo = await evaluate(
-		"(() => { const rows = [...document.querySelectorAll('.run-step')]; return rows.map((row) => ({ text: row.textContent, hasInvestigate: [...row.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Investigate failure'), hasPassport: [...row.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Passport') })); })()",
+		"(() => { const rows = [...document.querySelectorAll('[data-testid=run-step]')]; return rows.map((row) => ({ text: row.textContent, hasInvestigate: [...row.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Investigate failure'), hasPassport: [...row.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Passport') })); })()",
 	);
 	const healthy = stepInfo.find((row) => row.text.includes("Healthy check"));
 	const failing = stepInfo.find((row) => row.text.includes("Failing check"));
@@ -751,7 +792,7 @@ await runCollection("P36 Runner");
 	if (!failing.hasInvestigate) throw new Error("Failed runner step does not expose Investigate failure");
 	if (!failing.hasPassport) throw new Error("Failed runner step lost its Passport entry point");
 	await evaluate(
-		"(() => { const rows = [...document.querySelectorAll('.run-step')]; const row = rows.find((r) => r.textContent.includes('Failing check')); [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Investigate failure').click(); return true; })()",
+		"(() => { const rows = [...document.querySelectorAll('[data-testid=run-step]')]; const row = rows.find((r) => r.textContent.includes('Failing check')); [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Investigate failure').click(); return true; })()",
 	);
 	await waitFor('document.querySelector("dialog[open]") !== null', "investigation dialog from runner");
 	await pressEscape();
@@ -760,11 +801,9 @@ pass("runner failed steps expose \"Investigate failure\" while passing and skipp
 await pressEscape();
 
 /* ------------- S11 no-baseline + no-verified-cause investigation (runner failure) */
-await clickButtonText("History");
-await retry(() => evaluate("document.querySelector('.history-item') !== null"), "history entries");
-await evaluate(
-	"(() => { const rows = [...document.querySelectorAll('.history-item')]; const row = rows.find((r) => r.textContent.includes('Failing check') && [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Investigate failure')) || rows.find((r) => /\\b500\\b/.test(r.textContent) && [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Investigate failure')); if (!row) return false; [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Investigate failure').click(); return true; })()",
-);
+if (!(await historyRowMenus({ needle: "Failing check", item: "Investigate failure", click: true }))?.clicked) {
+	await clickHistoryRowItem({ status: /\b500\b/, item: "Investigate failure" }, "a failed 500 run");
+}
 await waitFor('document.querySelector("dialog[open]") !== null', "investigation dialog");
 await clickButtonText("Start investigation");
 await waitForInvestigationComplete();
@@ -783,7 +822,7 @@ await pressEscape();
 /* --------- S12 state-change failure: comparison with unverified diffs, zero causes */
 await openRequestFromCollections("P36 State", "Delete order");
 await sendAndWait();
-const firstDeleteStatus = await evaluate("document.querySelector('.response-area')?.textContent.slice(0, 200) || ''");
+const firstDeleteStatus = await evaluate("document.querySelector('[data-testid=response]')?.textContent.slice(0, 200) || ''");
 process.stdout.write("FIRST_DELETE " + firstDeleteStatus.replace(/\s+/g, " ").slice(0, 120) + "\n");
 await setInput('input[aria-label="Request URL"]', "http://127.0.0.1:8000/demo/v1/local/orders/ord_0002?attempt=2&src=api");
 await sendAndWait();
@@ -795,7 +834,7 @@ await waitForInvestigationComplete();
 	if (!text.includes("No change was experimentally verified as the cause.")) throw new Error("Zero-cause outcome not shown: " + text.slice(0, 300));
 	if (!text.includes("Failure begins between passing run")) throw new Error("Boundary should resolve here (there is an earlier passing run)");
 	const unverifiedEntries = await evaluate(
-		"(() => { const section = [...document.querySelectorAll('.recorder-question')].find((node) => node.textContent.includes('What remains unverified?')); return section ? section.querySelectorAll('.recorder-deltas > li').length : -1; })()",
+		"(() => { const section = [...document.querySelectorAll('[data-testid=recorder-question]')].find((node) => node.textContent.includes('What remains unverified?')); return section ? section.querySelectorAll('[data-testid=recorder-deltas] > li').length : -1; })()",
 	);
 	if (unverifiedEntries < 2) throw new Error("Expected at least two unverified diffs, found " + unverifiedEntries);
 	assertNoPercentOrConfidence(text);
@@ -804,15 +843,13 @@ pass("state-change failure compares two runs, lists unverified diffs, and claims
 
 /* -------------------------- S14 error states: not-found and validation failures */
 await pressEscape();
-await clickButtonText("History");
-await retry(() => evaluate("document.querySelector('.history-item') !== null"), "history entries");
+await clickRail("history");
+await retry(() => evaluate("document.querySelector('[data-testid=history-item]') !== null"), "history entries");
 
 // (a) receipt not found
 await call("Fetch.enable", { patterns: [{ urlPattern: "*execution-intelligence/receipts*" }] });
 fetchPolicy = (method, url) => (url.includes("/receipts/") ? { status: 404, body: { error: { code: "RECEIPT_UNAVAILABLE", message: "history is gone" } } } : null);
-await evaluate(
-	"(() => { const rows = [...document.querySelectorAll('.history-item')]; const row = rows.find((r) => [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Investigate failure')); [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Investigate failure').click(); return true; })()",
-);
+await clickHistoryRowItem({ item: "Investigate failure" }, "an investigable run");
 await waitFor("document.querySelector('[data-testid=investigation-error]')?.textContent.includes('execution passport')", "receipt not-found state");
 pass("missing execution passport renders the honest error state");
 await pressEscape();
@@ -822,9 +859,7 @@ await call("Fetch.disable");
 // (b) loading state
 await call("Fetch.enable", { patterns: [{ urlPattern: "*execution-intelligence/receipts*" }] });
 fetchPolicy = (method, url) => (url.includes("/receipts/") ? { delayMs: 900, status: 200, body: { data: { schemaVersion: 1, kind: "tracer.execution-receipt", executionId: UUID(1), capturedAt: new Date().toISOString(), sequenceNumber: 1, target: { scheme: "http", host: "127.0.0.1", port: 8000, path: "/demo/v1/status/500", queryKeys: ["debug"] }, attempt: { outcome: "response", responseStatus: 500, response: { status: 500, headers: [] } }, changeExclusions: [], evidencePolicy: { values: "excluded", headerNames: ["authorization"], queryKeys: ["token"] }, limits: {}, executionDeltas: [], inputs: [], requiredInputs: [] } } } : null);
-await evaluate(
-	"(() => { const rows = [...document.querySelectorAll('.history-item')]; const row = rows.find((r) => [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Investigate failure')); [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Investigate failure').click(); return true; })()",
-);
+await clickHistoryRowItem({ item: "Investigate failure" }, "an investigable run");
 await waitFor("document.querySelector('[data-testid=investigation-loading]') !== null", "loading state");
 await sleep(300);
 await screenshot("investigation-loading-1440-dark");
@@ -837,9 +872,7 @@ await call("Fetch.disable");
 // (c) start validation failure
 await call("Fetch.enable", { patterns: [{ urlPattern: "*execution-intelligence/investigations", requestMethod: "POST" }] });
 fetchPolicy = (method, url) => (method === "POST" && /\/investigations(\?|$)/.test(url) ? { status: 422, body: { error: { code: "INVESTIGATION_INPUT_INVALID", message: "targetMode is required" } } } : null);
-await evaluate(
-	"(() => { const rows = [...document.querySelectorAll('.history-item')]; const row = rows.find((r) => [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Investigate failure')); [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Investigate failure').click(); return true; })()",
-);
+await clickHistoryRowItem({ item: "Investigate failure" }, "an investigable run");
 await waitFor('document.querySelector("dialog[open]") !== null', "investigation dialog");
 await clickButtonText("Start investigation");
 await waitFor("document.querySelector('[data-testid=investigation-error]')?.textContent.includes('investigation input was not valid')", "validation error state");
@@ -858,7 +891,7 @@ for (const width of [375, 768, 1024, 1440]) {
 		await viewport(width, width === 375 ? 760 : 900);
 		const current = await evaluate('document.documentElement.dataset.theme || "dark"');
 		if (current !== theme) {
-			await click('[aria-label^="Switch to "]', "theme");
+			await click('[data-testid=theme-toggle]', "theme");
 			await retry(async () => (await evaluate('document.documentElement.dataset.theme || "dark"')) === theme, "theme " + theme);
 		}
 		const overflow = await evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth");

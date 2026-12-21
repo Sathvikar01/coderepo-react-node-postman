@@ -1,48 +1,74 @@
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
+import { Badge, EmptyState } from "../../shared/ui/index.js";
 
-const CHANGE_ICON = { added: "add_circle", removed: "remove_circle", changed: "edit" };
+const CHANGE = {
+	added: { label: "Added", tone: "ok" },
+	removed: { label: "Removed", tone: "fail" },
+	changed: { label: "Changed", tone: "info" },
+};
+
+const shown = (value) => (value == null ? "(none)" : String(value));
 
 function ChangeRow({ change }) {
+	const kind = CHANGE[change.change] ?? CHANGE.changed;
 	return (
-		<li className={`version-diff-row ${change.change}`}>
-			<MaterialIcon size={16}>{CHANGE_ICON[change.change] ?? "edit"}</MaterialIcon>
-			<div className="version-diff-body">
-				<code className="version-diff-path">{change.path}</code>
-				{change.change === "changed" ? (
-					<p className="version-diff-values">
-						<span className="version-diff-before">{String(change.before ?? "—")}</span>
-						<span aria-hidden="true"> → </span>
-						<span className="version-diff-after">{String(change.after ?? "—")}</span>
-					</p>
-				) : (
-					<p className="version-diff-values">
-						<span className={change.change === "added" ? "version-diff-after" : "version-diff-before"}>
-							{String(change.change === "added" ? (change.after ?? "—") : (change.before ?? "—"))}
-						</span>
-					</p>
-				)}
+		<li className="vdiff__row">
+			<div className="vdiff__head">
+				<Badge tone={kind.tone}>{kind.label}</Badge>
+				<code className="vdiff__path">{change.path}</code>
 			</div>
+			<dl className="vdiff__values">
+				{change.change !== "added" && (
+					<div className="vdiff__value vdiff__value--before">
+						<dt>Before</dt>
+						<dd>
+							<code>{shown(change.before)}</code>
+						</dd>
+					</div>
+				)}
+				{change.change !== "removed" && (
+					<div className="vdiff__value vdiff__value--after">
+						<dt>After</dt>
+						<dd>
+							<code>{shown(change.after)}</code>
+						</dd>
+					</div>
+				)}
+			</dl>
 		</li>
 	);
 }
 
-// Phase 24B — reviewer-friendly rendering of the backend's structured diff.
+// Reviewer-friendly rendering of the backend's structured diff.
 // Presentation only: authority and version truth stay on the server.
 export function VersionDiff({ comparison }) {
 	if (!comparison) return null;
-	if (comparison.identical) return <p className="kv-empty">These revisions are identical.</p>;
+	if (comparison.identical) {
+		return (
+			<div className="vdiff" data-testid="version-diff">
+				<EmptyState size="sm" title="No differences">
+					These revisions are identical.
+				</EmptyState>
+			</div>
+		);
+	}
+	const count = comparison.changes.length;
 	return (
-		<div className="version-diff">
-			<p className="version-diff-title">
-				v{comparison.before.revision} → v{comparison.after.revision}
-				{comparison.truncated ? " · showing the first 200 changes" : ""}
+		<div className="vdiff" data-testid="version-diff">
+			<p className="vdiff__summary">
+				<span>
+					Changes from v{comparison.before.revision} to v{comparison.after.revision}
+				</span>
+				<span className="muted num">
+					{count} {count === 1 ? "change" : "changes"}
+					{comparison.truncated ? ", showing the first 200" : ""}
+				</span>
 			</p>
-			{comparison.changes.length === 0 ? (
-				<p className="kv-empty">No visible differences.</p>
+			{count === 0 ? (
+				<p className="muted">No visible differences.</p>
 			) : (
-				<ol className="version-diff-list">
+				<ol className="vdiff__list">
 					{comparison.changes.map((change, index) => (
-						<ChangeRow key={`${change.change}-${change.path}-${index}`} change={change} />
+						<ChangeRow change={change} key={`${change.change}-${change.path}-${index}`} />
 					))}
 				</ol>
 			)}

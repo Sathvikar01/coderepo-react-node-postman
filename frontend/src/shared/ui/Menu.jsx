@@ -1,30 +1,58 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { MaterialIcon } from "./MaterialIcon.jsx";
-import { menuPlacement, menuPlacementStyle } from "./menu-placement.js";
+import { ChevronDown, MoreHorizontal } from "lucide-react";
+import { MENU_GAP, MENU_SIDE_GAP, menuPlacement } from "../components/menu-placement.js";
 
+const cx = (...parts) => parts.filter(Boolean).join(" ");
 const enabledItems = (menu) => [...(menu?.querySelectorAll('[role="menuitem"]:not(:disabled)') ?? [])];
 
+/** Viewport-fixed coordinates, so menus never clip inside scrolling panes or dialogs. */
+function fixedStyle(placement, rect) {
+	if (!placement || !rect) return { visibility: "hidden", top: 0, left: 0 };
+	const { side, align, maxHeight } = placement;
+	const style = { maxHeight: `${maxHeight}px` };
+	const vw = window.innerWidth;
+	const vh = window.innerHeight;
+	if (side === "bottom" || side === "top") {
+		if (side === "bottom") style.top = `${rect.bottom + MENU_GAP}px`;
+		else style.bottom = `${vh - rect.top + MENU_GAP}px`;
+		if (align === "end") style.right = `${vw - rect.right}px`;
+		else style.left = `${rect.left}px`;
+	} else {
+		if (side === "right") style.left = `${rect.right + MENU_SIDE_GAP}px`;
+		else style.right = `${vw - rect.left + MENU_SIDE_GAP}px`;
+		if (align === "start") style.top = `${rect.top}px`;
+		else style.bottom = `${vh - rect.bottom}px`;
+	}
+	return style;
+}
+
+/**
+ * Menu button (WAI-ARIA menu pattern).
+ * items: [{ label, icon, onSelect, tone: "danger", disabled, hint }, { separator: true }]
+ * Without children the trigger is an icon button; with children it is a text button.
+ */
 export function Menu({
 	items,
-	label = "Open menu",
+	label = "More actions",
+	icon: TriggerIcon = MoreHorizontal,
 	side = "bottom",
-	trigger = "more_vert",
-	triggerClassName = "icon-button small",
+	size = "md",
+	variant = "ghost",
+	className = "",
+	children = null,
 }) {
 	const [open, setOpen] = useState(false);
 	const [placement, setPlacement] = useState(null);
-	const reference = useRef(null);
+	const [rect, setRect] = useState(null);
+	const anchorReference = useRef(null);
 	const triggerReference = useRef(null);
 	const menuReference = useRef(null);
-	// "first" or "last" when the menu was opened from the keyboard and focus
-	// should move into it once it has been placed.
 	const pendingFocus = useRef(null);
 
 	const close = ({ restoreFocus = false } = {}) => {
 		setOpen(false);
 		if (restoreFocus) triggerReference.current?.focus();
 	};
-
 	const openMenu = (focusTarget = null) => {
 		pendingFocus.current = focusTarget;
 		setOpen(true);
@@ -36,15 +64,12 @@ export function Menu({
 			return;
 		}
 		const menu = menuReference.current;
-		const triggerNode = triggerReference.current;
-		if (!menu || !triggerNode) return;
+		const trigger = triggerReference.current;
+		if (!menu || !trigger) return;
+		const box = trigger.getBoundingClientRect();
+		setRect(box);
 		setPlacement(
-			menuPlacement(
-				triggerNode.getBoundingClientRect(),
-				{ width: menu.offsetWidth, height: menu.scrollHeight },
-				{ width: window.innerWidth, height: window.innerHeight },
-				side,
-			),
+			menuPlacement(box, { width: menu.offsetWidth, height: menu.scrollHeight }, { width: window.innerWidth, height: window.innerHeight }, side),
 		);
 	}, [open, side]);
 
@@ -58,21 +83,22 @@ export function Menu({
 	useEffect(() => {
 		if (!open) return undefined;
 		const closeOutside = (event) => {
-			if (!reference.current?.contains(event.target)) setOpen(false);
+			if (!anchorReference.current?.contains(event.target)) setOpen(false);
 		};
 		const escape = (event) => {
 			if (event.key !== "Escape") return;
 			close({ restoreFocus: Boolean(menuReference.current?.contains(document.activeElement)) });
 		};
-		// The placement is measured once on open; a resize would leave it stale.
 		const dismiss = () => setOpen(false);
 		document.addEventListener("pointerdown", closeOutside);
 		document.addEventListener("keydown", escape);
 		window.addEventListener("resize", dismiss);
+		window.addEventListener("scroll", dismiss, true);
 		return () => {
 			document.removeEventListener("pointerdown", closeOutside);
 			document.removeEventListener("keydown", escape);
 			window.removeEventListener("resize", dismiss);
+			window.removeEventListener("scroll", dismiss, true);
 		};
 	}, [open]);
 
@@ -95,19 +121,19 @@ export function Menu({
 		}
 	};
 
+	const textTrigger = children != null;
 	return (
-		<span className="menu-anchor" ref={reference} style={{ position: "relative", display: "inline-flex" }}>
+		<span className={cx("menu-anchor", className)} ref={anchorReference}>
 			<button
 				aria-expanded={open}
 				aria-haspopup="menu"
-				aria-label={label}
-				className={triggerClassName}
+				aria-label={textTrigger ? undefined : label}
+				className={textTrigger ? cx("btn", `btn--${variant}`, `btn--${size}`) : cx("icon-btn", `btn--${variant}`, `icon-btn--${size}`)}
 				ref={triggerReference}
+				title={textTrigger ? undefined : label}
 				type="button"
 				onClick={(event) => {
 					event.stopPropagation();
-					// Enter/Space report click detail 0; the menu-button pattern then moves
-					// focus to the first item.
 					if (open) close();
 					else openMenu(event.detail === 0 ? "first" : null);
 				}}
@@ -118,23 +144,23 @@ export function Menu({
 					}
 				}}
 			>
-				<MaterialIcon size={18}>{trigger}</MaterialIcon>
+				{textTrigger ? (
+					<>
+						<span className="btn__label">{children}</span>
+						<ChevronDown aria-hidden="true" size={14} strokeWidth={1.75} />
+					</>
+				) : (
+					<TriggerIcon aria-hidden="true" size={size === "sm" ? 14 : 16} strokeWidth={1.75} />
+				)}
 			</button>
 			{open && (
-				<div
-					aria-label={label}
-					className="menu"
-					ref={menuReference}
-					role="menu"
-					style={menuPlacementStyle(placement)}
-					onKeyDown={moveFocus}
-				>
+				<div aria-label={label} className="menu" ref={menuReference} role="menu" style={fixedStyle(placement, rect)} onKeyDown={moveFocus}>
 					{items.filter(Boolean).map((item, index) =>
 						item.separator ? (
-							<div className="menu-separator" key={`separator-${index}`} role="separator" />
+							<div className="menu__separator" key={`separator-${index}`} role="separator" />
 						) : (
 							<button
-								className={item.danger ? "danger" : ""}
+								className={cx("menu__item", (item.tone === "danger" || item.danger) && "menu__item--danger")}
 								disabled={item.disabled}
 								key={item.label}
 								role="menuitem"
@@ -142,14 +168,13 @@ export function Menu({
 								type="button"
 								onClick={(event) => {
 									event.stopPropagation();
-									// Focus goes back to the trigger first, so a dialog this item opens
-									// returns focus there when it closes.
 									close({ restoreFocus: true });
 									item.onSelect?.();
 								}}
 							>
-								{item.icon && <MaterialIcon size={18}>{item.icon}</MaterialIcon>}
-								{item.label}
+								{item.icon ? <item.icon aria-hidden="true" size={15} strokeWidth={1.75} /> : <span className="menu__icon-gap" />}
+								<span className="menu__label">{item.label}</span>
+								{item.hint && <span className="menu__hint">{item.hint}</span>}
 							</button>
 						),
 					)}

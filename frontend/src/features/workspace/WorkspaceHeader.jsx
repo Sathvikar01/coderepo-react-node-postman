@@ -1,10 +1,16 @@
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
-import { Menu } from "../../shared/components/Menu.jsx";
-import { SelectMenu } from "../../shared/components/SelectMenu.jsx";
-import { TracerSymbol } from "../../shared/components/TracerBrand.jsx";
+import { CircleHelp, FileCheck2, Info, LogOut, Moon, Search, Server, ShieldCheck, SlidersHorizontal, Sun, Users } from "lucide-react";
+import { TracerMark } from "../../shared/components/TracerBrand.jsx";
+import { Button, IconButton, Kbd, Menu, Select } from "../../shared/ui/index.js";
+import { MOD_KEY } from "../../shared/utils/platform.js";
 import { PRODUCT_SURFACES } from "../product/product-content.js";
 import { ProfileAvatar } from "../profiles/ProfileAvatar.jsx";
 
+
+/**
+ * Top bar of the workbench. It holds what applies to the whole workspace:
+ * the workspace, the command palette, the active environment, the change
+ * check, help, theme and the signed-in profile.
+ */
 export function WorkspaceHeader({
 	account,
 	environments,
@@ -12,127 +18,97 @@ export function WorkspaceHeader({
 	localRuntime,
 	onEnvironmentChange,
 	onOpenEnvironments,
-	onOpenImport,
 	onOpenLocalRuntime,
 	onOpenChangeSafety,
 	onOpenProof,
 	onOpenProduct,
-	onLogout,
-	onToggleSidebar,
+	onOpenCommand,
+	onSwitchProfile,
+	onSignOut,
 	onToggleTheme,
 	profile,
 	theme,
 	workspaceCommand = null,
 }) {
 	const environmentOptions = [
-		{ value: "", label: "No environment", hint: "Variables resolve from collection defaults" },
-		...environments.map((environment) => ({
-			value: environment._id,
-			label: environment.name,
-			hint: `revision ${environment.revision}`,
-		})),
+		{ value: "", label: "No environment" },
+		...environments.map((environment) => ({ value: environment._id, label: environment.name })),
 	];
+	const helpItems = [
+		...PRODUCT_SURFACES.map((surface) => ({
+			label: surface.label,
+			icon: surface.id === "about" ? Info : CircleHelp,
+			onSelect: () => onOpenProduct(surface.id),
+		})),
+		{ separator: true },
+		{ label: "Verification proof", icon: FileCheck2, onSelect: onOpenProof },
+	];
+	const displayName = profile?.name ?? account?.name ?? "Profile";
+	const profileItems = [
+		{ label: "Switch profile", icon: Users, onSelect: onSwitchProfile },
+		{ label: "Sign out", icon: LogOut, onSelect: onSignOut },
+	];
+	const runtimeOn = localRuntime?.enabled === true;
 	return (
-		<header aria-label="Tracer commands" className="app-header">
-			<div className="app-brand">
-				<span className="brand-mark">
-					<TracerSymbol size={24} />
+		<header aria-label="Workspace" className="topbar" data-testid="app-header">
+			<div className="topbar__brand">
+				<TracerMark size={24} />
+				<span className="topbar__name" translate="no">
+					Tracer
 				</span>
-				<div>
-					<strong>Tracer</strong>
-					<br />
-					<small>Execute · investigate · verify</small>
-				</div>
 			</div>
-			<nav aria-label="Workspace commands" className="app-header-actions rail-primary">
-				<button aria-label="Open collections" className="icon-button rail-command" title="Collections" type="button" onClick={onToggleSidebar}>
-					<MaterialIcon size={21}>tune</MaterialIcon>
-					<span className="rail-command-label">Collections</span>
-				</button>
-				<button aria-label="Import cURL" className="button rail-command" title="Import cURL" type="button" onClick={onOpenImport}>
-					<MaterialIcon size={19}>description</MaterialIcon>
-					<span className="rail-command-label">Import</span>
-				</button>
-				<button
-					aria-label="Environments"
-					className="button rail-command"
-					title="Manage environments"
-					type="button"
-					onClick={onOpenEnvironments}
-				>
-					<MaterialIcon size={19}>edit</MaterialIcon>
-					<span className="rail-command-label">Variables</span>
-				</button>
-				<button
-					aria-label={`Local Runtime is ${localRuntime?.enabled ? "on" : "off"}`}
-					aria-pressed={localRuntime?.enabled === true}
-					className={`button rail-command ${localRuntime?.enabled ? "local-runtime-on" : ""}`}
-					title="Local Runtime"
-					type="button"
-					onClick={onOpenLocalRuntime}
-				>
-					<MaterialIcon size={19}>{localRuntime?.enabled ? "warning" : "dns"}</MaterialIcon>
-					<span className="rail-command-label">Runtime</span>
-				</button>
-			</nav>
-			<div className="app-header-spacer" />
-			<div className="app-header-actions rail-secondary">
-				{workspaceCommand}
-				<button
-					aria-label="Open Change Safety"
-					className="button rail-command"
-					title="Change Safety"
-					type="button"
+			{workspaceCommand && <div className="topbar__workspace">{workspaceCommand}</div>}
+			<button
+				aria-keyshortcuts="Control+K Meta+K"
+				aria-label="Search requests or run a command"
+				className="topbar__command" data-testid="command-open" type="button" onClick={onOpenCommand}>
+				<Search aria-hidden="true" size={15} strokeWidth={1.75} />
+				<span className="topbar__command-label">Search requests or run a command</span>
+				<Kbd>{`${MOD_KEY}\u00a0K`}</Kbd>
+			</button>
+			<div className="topbar__end">
+				{runtimeOn && (
+					<Button aria-label="Local runtime is on" className="topbar__runtime" icon={Server} size="sm" variant="ghost" onClick={onOpenLocalRuntime}>
+						<span className="topbar__hide-md">Local runtime on</span>
+					</Button>
+				)}
+				<div className="topbar__env topbar__hide-sm">
+					<Select
+						aria-label="Active environment"
+						data-testid="environment-select"
+						options={environmentOptions}
+						size="sm"
+						value={activeEnvironmentId ?? ""}
+						onChange={(event) => onEnvironmentChange(event.target.value)}
+					/>
+					<IconButton icon={SlidersHorizontal} label="Manage environments" size="sm" onClick={onOpenEnvironments} />
+				</div>
+				<Button
+					aria-label="Verify a change"
+					className="topbar__hide-sm"
+					data-testid="open-change-safety"
+					icon={ShieldCheck}
+					size="sm"
+					variant="secondary"
 					onClick={onOpenChangeSafety}
 				>
-					<MaterialIcon size={19}>rule</MaterialIcon>
-					<span className="rail-command-label">Verify</span>
-				</button>
-				<button
-					aria-label="View Verification Proof"
-					className="button rail-command"
-					title="View Verification Proof"
-					type="button"
-					onClick={onOpenProof}
-				>
-					<MaterialIcon size={19}>check</MaterialIcon>
-					<span className="rail-command-label">Proof</span>
-				</button>
-				<SelectMenu
-					ariaLabel="Active environment"
-					className="environment-picker"
-					options={environmentOptions}
-					value={activeEnvironmentId ?? ""}
-					onChange={onEnvironmentChange}
-				/>
-				<button
-					aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-					className="icon-button rail-command"
-					title={`Use ${theme === "dark" ? "light" : "dark"} theme`}
-					type="button"
+					<span className="topbar__hide-md">Verify a change</span>
+				</Button>
+				<span aria-hidden="true" className="topbar__divider topbar__hide-sm" />
+				<Menu icon={CircleHelp} items={helpItems} label="Help and product information" />
+				<IconButton
+					data-testid="theme-toggle"
+					icon={theme === "dark" ? Sun : Moon}
+					label={theme === "dark" ? "Use light theme" : "Use dark theme"}
 					onClick={onToggleTheme}
-				>
-					<MaterialIcon size={19}>{theme === "dark" ? "light_mode" : "dark_mode"}</MaterialIcon>
-					<span className="rail-command-label">Theme</span>
-				</button>
-				<Menu
-					label="Help and product information"
-					side="right"
-					trigger="info"
-					triggerClassName="icon-button rail-command"
-					items={PRODUCT_SURFACES.map((surface) => ({
-						label: surface.label,
-						icon: surface.icon,
-						onSelect: () => onOpenProduct(surface.id),
-					}))}
 				/>
-				<button className="profile-chip" type="button" onClick={onLogout} title="Switch profile">
+				<Menu className="topbar__profile" items={profileItems} label="Profile" variant="ghost">
 					<ProfileAvatar profile={profile} size="small" />
-					<span className="profile-chip-text">
-						<strong>{profile?.name ?? account?.name ?? "Profile"}</strong>
-						<small>Signed in</small>
+					<span className="sr-only">Profile: </span>
+					<span className="topbar__profile-name" data-testid="profile-name">
+						{displayName}
 					</span>
-				</button>
+				</Menu>
 			</div>
 		</header>
 	);

@@ -1,0 +1,128 @@
+/* Workspace shell additions: header details, trace scroll, palette, crash screen. */
+
+.topbar__runtime {
+	color: var(--warn);
+}
+
+.topbar__runtime:hover {
+	background: var(--warn-soft);
+}
+
+.topbar__profile .btn {
+	gap: var(--space-2);
+	padding-left: 4px;
+}
+
+.topbar__profile .btn__label {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.topbar__profile-name {
+	max-width: 140px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+	.topbar__profile-name {
+		display: none;
+	}
+}
+
+/* Each trace stage scrolls on its own so the request bar and response stay reachable. */
+.trace__stage--request .trace__content {
+	overflow-y: auto;
+}
+
+.trace__stage--response .trace__content {
+	overflow: hidden;
+}
+
+.trace__hint {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin: 0;
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+}
+
+/* The palette opens hundreds of times a day: no backdrop fade. */
+.overlay--palette::backdrop {
+	animation: none;
+}
+
+/* Crash screen (ErrorBoundary) */
+.crash {
+	display: grid;
+	place-content: center;
+	justify-items: start;
+	gap: var(--space-4);
+	min-height: 100dvh;
+	max-width: 520px;
+	margin: 0 auto;
+	padding: var(--space-6);
+}
+
+.crash__title {
+	margin: 0;
+	font-size: var(--text-2xl);
+	font-weight: var(--weight-semibold);
+	letter-spacing: -0.01em;
+}
+
+.crash__body {
+	margin: 0;
+	color: var(--ink-soft);
+}
+
+.crash__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+@media (max-width: 767px) {
+	.trace__stage--response .trace__content {
+		overflow: visible;
+	}
+}
+
+/* Top bar: the workspace name and the search button share the free space and truncate. */
+.topbar__workspace {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+
+.topbar__workspace .wsswitch,
+.topbar__workspace .wsswitch > .btn {
+	max-width: 100%;
+	min-width: 0;
+}
+
+.topbar__workspace .wsswitch .btn__label {
+	overflow: hidden;
+}
+
+.topbar__command {
+	min-width: 0;
+}
+
+@media (max-width: 900px) {
+	.topbar__command {
+		flex: 0 0 auto;
+		width: var(--control-h);
+		margin: 0 0 0 auto;
+		padding: 0;
+		justify-content: center;
+	}
+
+	.topbar__command span,
+	.topbar__command kbd {
+		display: none;
+	}
+}

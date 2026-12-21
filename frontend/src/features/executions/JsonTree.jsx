@@ -1,7 +1,12 @@
 import { useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { IconButton } from "../../shared/ui/index.js";
 import { parseJsonDocument } from "./json-format.js";
 
 const NODE_BUDGET = 2000;
+// Two levels open by default: a small object such as { error: { code, message } }
+// reads at a glance, while list items under a top-level array stay collapsed.
+const DEFAULT_OPEN_DEPTH = 2;
 
 function isNumberLiteral(value) {
 	return Boolean(value) && typeof value === "object" && typeof value.__number === "string";
@@ -23,68 +28,156 @@ function countNodes(value, budget = NODE_BUDGET) {
 }
 
 function JsonValue({ value }) {
-	if (isNumberLiteral(value)) return <span className="json-number">{value.__number}</span>;
-	if (value === null) return <span className="json-null">null</span>;
-	if (typeof value === "string") return <span className="json-string">&quot;{value}&quot;</span>;
-	if (typeof value === "number") return <span className="json-number">{String(value)}</span>;
-	if (typeof value === "boolean") return <span className="json-boolean">{String(value)}</span>;
-	return <span className="json-null">{String(value)}</span>;
+	if (isNumberLiteral(value)) return <span className="jtree__number">{value.__number}</span>;
+	if (value === null) return <span className="jtree__literal">null</span>;
+	if (typeof value === "string") return <span className="jtree__string">&quot;{value}&quot;</span>;
+	if (typeof value === "number") return <span className="jtree__number">{String(value)}</span>;
+	if (typeof value === "boolean") return <span className="jtree__literal">{String(value)}</span>;
+	return <span className="jtree__punct">{String(value)}</span>;
 }
 
-function JsonNode({ name, value, depth }) {
-	// Two levels open by default: a small object such as { error: { code, message } }
-	// reads at a glance, while list items under a top-level array stay collapsed.
-	const [expanded, setExpanded] = useState(depth < 2);
+/** Arrow keys on a toggle: Right opens, Left closes, Up/Down move between toggles. */
+function onToggleKeyDown(event, expanded, setExpanded) {
+	const { key } = event;
+	if (key === "ArrowRight" && !expanded) {
+		event.preventDefault();
+		setExpanded(true);
+		return;
+	}
+	if (key === "ArrowLeft" && expanded) {
+		event.preventDefault();
+		setExpanded(false);
+		return;
+	}
+	if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+	const tree = event.currentTarget.closest(".jtree__body");
+	const toggles = [...(tree?.querySelectorAll(".jtree__toggle") ?? [])];
+	const index = toggles.indexOf(event.currentTarget);
+	const target =
+		key === "Home" ? 0 : key === "End" ? toggles.length - 1 : Math.max(0, Math.min(toggles.length - 1, index + (key === "ArrowDown" ? 1 : -1)));
+	event.preventDefault();
+	toggles[target]?.focus();
+}
+
+function JsonNode({ name, label = null, value, depth, openDepth, last }) {
+	const [expanded, setExpanded] = useState(depth < openDepth);
 	const isArray = Array.isArray(value);
 	const isObject = Boolean(value) && typeof value === "object" && !isArray && !isNumberLiteral(value);
+	const comma = last ? null : <span className="jtree__punct">,</span>;
+	const keyLabel = name !== null && (
+		<>
+			<span className="jtree__key">{name}</span>
+			<span className="jtree__punct">: </span>
+		</>
+	);
 	if (!isArray && !isObject) {
 		return (
-			<div className="json-row">
-				<span className="json-toggle" />
-				{name !== null && <span className="json-key">{name}:</span>}
-				<JsonValue value={value} />
+			<div className="jtree__row" style={{ "--depth": depth }}>
+				<span aria-hidden="true" className="jtree__spacer" />
+				<span className="jtree__line">
+					{keyLabel}
+					<JsonValue value={value} />
+					{comma}
+				</span>
 			</div>
 		);
 	}
 	const entries = isArray ? value.map((item, index) => [index, item]) : Object.entries(value);
+	const [open, close] = isArray ? ["[", "]"] : ["{", "}"];
+	const Chevron = expanded ? ChevronDown : ChevronRight;
+	const noun = isArray ? (entries.length === 1 ? "item" : "items") : entries.length === 1 ? "key" : "keys";
 	return (
-		<div className="json-node">
-			<div className="json-row">
-				<button
-					aria-expanded={expanded}
-					aria-label={`${expanded ? "Collapse" : "Expand"} ${name ?? "value"}`}
-					className="json-toggle"
-					type="button"
-					onClick={() => setExpanded((current) => !current)}
-				>
-					{expanded ? "▾" : "▸"}
-				</button>
-				{name !== null && <span className="json-key">{name}:</span>}
-				<span className="json-null">{isArray ? `[${entries.length}]` : `{${entries.length}}`}</span>
+		<div className="jtree__node">
+			<div className="jtree__row" style={{ "--depth": depth }}>
+				{entries.length > 0 ? (
+					<button
+						aria-expanded={expanded}
+						aria-label={`${expanded ? "Collapse" : "Expand"} ${label ?? name ?? "root"}`}
+						className="jtree__toggle"
+						type="button"
+						onClick={() => setExpanded((current) => !current)}
+						onKeyDown={(event) => onToggleKeyDown(event, expanded, setExpanded)}
+					>
+						<Chevron aria-hidden="true" size={14} strokeWidth={1.75} />
+					</button>
+				) : (
+					<span aria-hidden="true" className="jtree__spacer" />
+				)}
+				<span className="jtree__line">
+					{keyLabel}
+					<span className="jtree__punct">{open}</span>
+					{(!expanded || entries.length === 0) && (
+						<>
+							{entries.length > 0 && (
+								<span className="jtree__summary">
+									{entries.length} {noun}
+								</span>
+							)}
+							<span className="jtree__punct">{close}</span>
+							{comma}
+						</>
+					)}
+				</span>
 			</div>
-			{expanded && (
-				<div className="json-children">
-					{entries.map(([key, item]) => (
-						<JsonNode key={String(key)} depth={depth + 1} name={isArray ? `[${key}]` : key} value={item} />
+			{expanded && entries.length > 0 && (
+				<>
+					{entries.map(([key, item], index) => (
+						<JsonNode
+							depth={depth + 1}
+							key={String(key)}
+							label={isArray ? `item ${key}` : null}
+							last={index === entries.length - 1}
+							name={isArray ? null : key}
+							openDepth={openDepth}
+							value={item}
+						/>
 					))}
-				</div>
+					<div className="jtree__row" style={{ "--depth": depth }}>
+						<span aria-hidden="true" className="jtree__spacer" />
+						<span className="jtree__line">
+							<span className="jtree__punct">{close}</span>
+							{comma}
+						</span>
+					</div>
+				</>
 			)}
 		</div>
 	);
 }
 
-export function JsonTree({ text }) {
+/** Read-only JSON tree. Keyboard: Tab to a toggle, Enter/Space or Left/Right to fold, Up/Down to move. */
+export function JsonTree({ text, wrap = true }) {
+	const [view, setView] = useState({ generation: 0, openDepth: DEFAULT_OPEN_DEPTH });
 	const parsed = useMemo(() => {
 		const result = parseJsonDocument(text);
 		if (!result.ok) return { error: `${result.reason} Use Raw view for the exact source.` };
 		if (countNodes(result.value) > NODE_BUDGET)
-			return { error: `This document has more than ${NODE_BUDGET} nodes; use Raw view to inspect it.` };
+			return { error: `This document has more than ${NODE_BUDGET} nodes. Use Raw view to inspect it.` };
 		return { value: result.value };
 	}, [text]);
-	if (parsed.error) return <p className="field-hint">{parsed.error}</p>;
+	if (parsed.error) return <p className="jtree__message">{parsed.error}</p>;
+	const structured = parsed.value !== null && typeof parsed.value === "object" && !isNumberLiteral(parsed.value);
 	return (
-		<div className="json-tree">
-			<JsonNode depth={0} name={null} value={parsed.value} />
+		<div className={`jtree${wrap ? " jtree--wrap" : ""}`}>
+			{structured && (
+				<div className="jtree__tools">
+					<IconButton
+						icon={ChevronsUpDown}
+						label="Expand all"
+						size="sm"
+						onClick={() => setView((current) => ({ generation: current.generation + 1, openDepth: Number.POSITIVE_INFINITY }))}
+					/>
+					<IconButton
+						icon={ChevronsDownUp}
+						label="Collapse all"
+						size="sm"
+						onClick={() => setView((current) => ({ generation: current.generation + 1, openDepth: 1 }))}
+					/>
+				</div>
+			)}
+			<div className="jtree__body">
+				<JsonNode depth={0} key={view.generation} last name={null} openDepth={view.openDepth} value={parsed.value} />
+			</div>
 		</div>
 	);
 }

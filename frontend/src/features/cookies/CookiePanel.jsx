@@ -1,8 +1,59 @@
-import { useEffect, useRef, useState } from "react";
-import { ConfirmationDialog } from "../../shared/components/ConfirmationDialog.jsx";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Cookie, Trash2 } from "lucide-react";
+import { Badge, ConfirmDialog, CopyButton, EmptyState, IconButton, Notice, SearchInput, Skeleton } from "../../shared/ui/index.js";
 import { cookieApi } from "./cookie.api.js";
-import { cookieBadges, cookieScope, expiryLabel } from "./cookie-summary.js";
+import { cookieBadges, expiryLabel } from "./cookie-summary.js";
+
+/** Domains in name order; cookies keep the order the jar returned. */
+function groupByDomain(cookies) {
+	const groups = new Map();
+	for (const cookie of cookies) {
+		const domain = cookie.domain || "(no domain)";
+		if (!groups.has(domain)) groups.set(domain, []);
+		groups.get(domain).push(cookie);
+	}
+	return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
+}
+
+function CookieRow({ cookie, busy, onDelete }) {
+	const [open, setOpen] = useState(false);
+	const detailsId = `cookie-${cookie.id}-details`;
+	const Chevron = open ? ChevronDown : ChevronRight;
+	return (
+		<li className="cookies__item">
+			<div className="navrow cookies__row">
+				<button aria-controls={detailsId} aria-expanded={open} className="navrow__main" type="button" onClick={() => setOpen((current) => !current)}>
+					<Chevron aria-hidden="true" className="cookies__chevron" size={14} strokeWidth={1.75} />
+					<span className="navrow__title cookies__name">{cookie.name}</span>
+					<span className="navrow__meta cookies__path">{cookie.path}</span>
+				</button>
+				<span className="navrow__actions">
+					<IconButton disabled={busy} icon={Trash2} label={`Delete cookie ${cookie.name}`} size="sm" onClick={() => onDelete(cookie.id)} />
+				</span>
+			</div>
+			{open && (
+				<div className="cookies__details" id={detailsId}>
+					<div className="cookies__value-row">
+						<code className="cookies__value">{cookie.value === "" ? "(empty)" : cookie.value}</code>
+						<CopyButton label={`Copy value of ${cookie.name}`} size="sm" text={cookie.value} />
+					</div>
+					<dl className="facts cookies__facts">
+						<dt>Path</dt>
+						<dd className="cookies__mono">{cookie.path}</dd>
+						<dt>Expires</dt>
+						<dd>{expiryLabel(cookie)}</dd>
+						<dt>Flags</dt>
+						<dd className="cookies__flags">
+							{cookieBadges(cookie).map((badge) => (
+								<Badge key={badge}>{badge}</Badge>
+							))}
+						</dd>
+					</dl>
+				</div>
+			)}
+		</li>
+	);
+}
 
 export function CookiePanel({ refreshToken = 0 }) {
 	const [cookies, setCookies] = useState([]);
@@ -11,6 +62,8 @@ export function CookiePanel({ refreshToken = 0 }) {
 	const [busyId, setBusyId] = useState(null);
 	const [confirmingClear, setConfirmingClear] = useState(false);
 	const [clearing, setClearing] = useState(false);
+	const [clearError, setClearError] = useState("");
+	const [query, setQuery] = useState("");
 	const requestId = useRef(0);
 
 	useEffect(() => {
@@ -47,85 +100,93 @@ export function CookiePanel({ refreshToken = 0 }) {
 
 	const clear = async () => {
 		setClearing(true);
+		setClearError("");
 		try {
 			await cookieApi.clear();
 			setCookies([]);
 			setConfirmingClear(false);
 			setError("");
-		} catch (clearError) {
-			setError(clearError.message);
+		} catch (failure) {
+			setClearError(failure.message);
 		} finally {
 			setClearing(false);
 		}
 	};
 
+	const needle = query.trim().toLowerCase();
+	const groups = useMemo(() => {
+		const visible = needle ? cookies.filter((cookie) => `${cookie.domain} ${cookie.name}`.toLowerCase().includes(needle)) : cookies;
+		return groupByDomain(visible);
+	}, [cookies, needle]);
+
 	return (
-		<div className="sidebar-panel">
-			<div className="sidebar-section-label">
-				<span>Cookies · {cookies.length}</span>
-				<button
-					aria-label="Clear this profile's cookie jar"
-					className="icon-button small"
-					disabled={cookies.length === 0 || clearing}
-					title="Clear jar"
-					type="button"
-					onClick={() => setConfirmingClear(true)}
-				>
-					<MaterialIcon size={18}>delete_sweep</MaterialIcon>
-				</button>
+		<div className="navpanel cookies">
+			<div className="navpanel__header">
+				<h2 className="navpanel__title">Cookies</h2>
+				{cookies.length > 0 && <Badge className="num">{cookies.length}</Badge>}
+				<div className="navpanel__actions">
+					<IconButton
+						disabled={cookies.length === 0 || clearing}
+						icon={Trash2}
+						label="Clear this profile's cookie jar"
+						size="sm"
+						onClick={() => {
+							setClearError("");
+							setConfirmingClear(true);
+						}}
+					/>
+				</div>
 			</div>
-			{error && (
-				<p className="dialog-error" role="alert">
-					{error}
-				</p>
+			{cookies.length > 0 && (
+				<div className="navpanel__tools">
+					<SearchInput label="Search cookies" placeholder="Search domain or name" value={query} onChange={(event) => setQuery(event.target.value)} />
+				</div>
 			)}
-			<div className="sidebar-scroll">
-				{loading ? (
-					<p className="kv-empty">Loading cookies…</p>
+			<div className="navpanel__body">
+				{error && (
+					<Notice title="Cookie action failed" tone="fail">
+						{error}
+					</Notice>
+				)}
+				{loading && cookies.length === 0 ? (
+					<Skeleton label="Loading cookies" lines={4} />
 				) : cookies.length === 0 ? (
-					<p className="kv-empty">No stored cookies for this profile. Send a request whose response sets a cookie.</p>
+					!error && (
+						<EmptyState icon={Cookie} size="sm" title="No stored cookies">
+							Send a request whose response sets a cookie. Tracer stores it here for this profile.
+						</EmptyState>
+					)
+				) : groups.length === 0 ? (
+					<p className="cookies__none" role="status">
+						No cookies match “{query.trim()}”.
+					</p>
 				) : (
-					<div className="cookie-list">
-						{cookies.map((cookie) => (
-							<div className="cookie-row" key={cookie.id}>
-								<div className="cookie-head">
-									<code className="cookie-name">{cookie.name}</code>
-									<button
-										aria-label={`Delete cookie ${cookie.name}`}
-										className="icon-button small"
-										disabled={busyId === cookie.id}
-										type="button"
-										onClick={() => remove(cookie.id)}
-									>
-										<MaterialIcon size={16}>delete</MaterialIcon>
-									</button>
-								</div>
-								<code className="cookie-value" title={cookie.value}>
-									{cookie.value === "" ? "(empty)" : cookie.value}
-								</code>
-								<div className="cookie-scope">{cookieScope(cookie)}</div>
-								<div className="cookie-flags">
-									{cookieBadges(cookie).map((badge) => (
-										<span className="cookie-badge" key={badge}>
-											{badge}
-										</span>
-									))}
-								</div>
-								<div className="cookie-scope">{expiryLabel(cookie)}</div>
-							</div>
-						))}
-					</div>
+					groups.map(([domain, entries]) => (
+						<section aria-label={`Cookies for ${domain}`} className="cookies__group" key={domain}>
+							<h3 className="cookies__domain">
+								<span className="cookies__domain-name">{domain}</span>
+								<span className="cookies__count num">{entries.length}</span>
+							</h3>
+							<ul className="cookies__list">
+								{entries.map((cookie) => (
+									<CookieRow busy={busyId === cookie.id} cookie={cookie} key={cookie.id} onDelete={remove} />
+								))}
+							</ul>
+						</section>
+					))
 				)}
 			</div>
 			{confirmingClear && (
-				<ConfirmationDialog
-					busy={clearing}
-					confirmLabel="Clear jar"
-					message={`Delete all ${cookies.length} stored cookies for this profile? Future sends will go without them.`}
+				<ConfirmDialog
+					confirmLabel="Clear cookie jar"
+					error={clearError || null}
+					pending={clearing}
 					title="Clear this cookie jar?"
-					onCancel={() => setConfirmingClear(false)}
+					onCancel={() => !clearing && setConfirmingClear(false)}
 					onConfirm={clear}
-				/>
+				>
+					Delete all {cookies.length} stored cookies for this profile? Future sends go without them.
+				</ConfirmDialog>
 			)}
 		</div>
 	);

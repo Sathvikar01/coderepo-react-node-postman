@@ -1,7 +1,21 @@
-import { useMemo, useState } from "react";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
-import { useRovingTabs } from "../../shared/hooks/useRovingTabs.js";
-import { formatBytes, formatDuration, OUTCOME_LABELS, statusClass } from "../../shared/utils/format.js";
+import { useState } from "react";
+import { Link2, SearchCheck, WrapText } from "lucide-react";
+import {
+	Badge,
+	Button,
+	CopyButton,
+	EmptyState,
+	IconButton,
+	Notice,
+	SearchInput,
+	SegmentedControl,
+	StatusCode,
+	Tab,
+	TabList,
+	TabPanel,
+	Tabs,
+} from "../../shared/ui/index.js";
+import { formatBytes, formatDuration, OUTCOME_LABELS } from "../../shared/utils/format.js";
 import { isFailureResult } from "../execution-intelligence/investigation-model.js";
 import { ScriptResults } from "../scripts/ScriptResults.jsx";
 import { scriptCounts, scriptResultsOf } from "../scripts/script-results.js";
@@ -9,65 +23,196 @@ import { bodyNotice, describeBody } from "./body-view.js";
 import { JsonTree } from "./JsonTree.jsx";
 import { RawView } from "./RawView.jsx";
 
+const NOTICE_TONE = { warning: "warn", danger: "fail", error: "fail", info: "info" };
+
+const BLOCKED_HELP =
+	"Tracer blocks addresses that are not publicly routable. Only the seeded local demo target on 127.0.0.1:8000 is exempt.";
+
+/** What happened and what to try, for sends that produced no usable response. */
+function failureGuide(result) {
+	if (result.error?.code === "TARGET_BLOCKED")
+		return { tone: "fail", title: "Blocked by network policy", next: `${BLOCKED_HELP} Change the URL, then send again.` };
+	switch (result.outcome) {
+		case "network_error":
+			return { tone: "fail", title: "Connection failed", next: "Check the URL, the host and your network, then send again." };
+		case "timeout":
+			return {
+				tone: "fail",
+				title: "The request timed out",
+				next: `The target did not answer within ${formatDuration(result.response?.timeoutMs ?? result.timeoutMs)}. Send again, or raise the request timeout.`,
+			};
+		case "cancelled":
+			return { tone: "neutral", title: "Send cancelled", next: "You stopped this send. Send again to get a response." };
+		case "size_limit":
+			return {
+				tone: "fail",
+				title: "Response too large",
+				next: "Tracer stopped reading at the size limit. Ask for less data, for example with paging or filters.",
+			};
+		case "decode_error":
+			return {
+				tone: "fail",
+				title: "Could not decode the response",
+				next: "The body uses an encoding Tracer cannot read. The Details tab shows the received size.",
+			};
+		case "validation_error":
+			return { tone: "warn", title: "Request not sent", next: "Fix the request, then send again." };
+		case "interrupted":
+			return { tone: "warn", title: "Send interrupted", next: "The send stopped before it finished. Send again." };
+		default:
+			return null;
+	}
+}
+
+function bodySource(body) {
+	if (!body) return "";
+	return body.value ?? "";
+}
+
 function BodyPanel({ response }) {
-	const [view, setView] = useState("pretty");
-	const [search, setSearch] = useState("");
 	const described = describeBody(response?.body);
 	const notice = bodyNotice(response?.body, response?.size);
-	if (described.presentation === "binary") {
+	const structured = ["json", "xml", "html"].includes(described.presentation);
+	const [view, setView] = useState(structured ? "pretty" : "raw");
+	const [search, setSearch] = useState("");
+	const [wrap, setWrap] = useState(true);
+	const source = bodySource(response?.body);
+	const noticeView = notice && (
+		<Notice className="resp__note" tone={NOTICE_TONE[notice.tone] ?? "info"}>
+			{notice.message}
+		</Notice>
+	);
+	if (described.presentation === "empty")
 		return (
-			<div className="raw-view">
-				{notice && <div className={`notice ${notice.tone}`}>{notice.message}</div>}
-				<RawView search={search} text={described.text} />
+			<div className="resp__body">
+				{noticeView}
+				<EmptyState size="sm" title="Empty body">
+					This response has an empty body. Check the Headers tab for the details.
+				</EmptyState>
 			</div>
 		);
-	}
-	if (described.presentation === "empty") return <p className="field-hint">This response has an empty body.</p>;
+	const binary = described.presentation === "binary";
+	const pretty = view === "pretty" && structured;
 	return (
-		<div className="raw-view">
-			{notice && <div className={`notice ${notice.tone}`}>{notice.message}</div>}
-			<div className="field-row">
-				<div className="view-switch" role="group" aria-label="Body view">
-					<button aria-pressed={view === "pretty"} type="button" onClick={() => setView("pretty")}>
-						Pretty
-					</button>
-					<button aria-pressed={view === "raw"} type="button" onClick={() => setView("raw")}>
-						Raw
-					</button>
-				</div>
-				<input
-					aria-label="Search response body"
-					className="url-input"
+		<div className="resp__body">
+			{noticeView}
+			<div className="resp__body-tools">
+				{structured && (
+					<SegmentedControl
+						label="Body view"
+						options={[
+							{ value: "pretty", label: "Pretty" },
+							{ value: "raw", label: "Raw" },
+						]}
+						size="sm"
+						value={view}
+						onChange={setView}
+					/>
+				)}
+				<SearchInput
+					className="resp__search"
+					label="Search response body"
 					placeholder="Search in body"
-					style={{ height: 34 }}
-					type="search"
 					value={search}
 					onChange={(event) => setSearch(event.target.value)}
 				/>
+				<IconButton
+					aria-pressed={wrap}
+					icon={WrapText}
+					label={wrap ? "Turn off line wrap" : "Wrap long lines"}
+					size="sm"
+					variant={wrap ? "secondary" : "ghost"}
+					onClick={() => setWrap((current) => !current)}
+				/>
+				<CopyButton label={binary ? "Copy Base64 body" : "Copy response body"} size="sm" text={source} />
 			</div>
-			{view === "raw" ? (
-				<RawView search={search} text={described.text} />
-			) : described.presentation === "json" && !search.trim() ? (
-				<JsonTree text={response.body.value} />
+			{pretty && described.presentation === "json" && !search.trim() ? (
+				<JsonTree text={response.body.value} wrap={wrap} />
 			) : (
-				<RawView search={search} text={described.text} />
+				<RawView search={search} text={pretty || binary ? described.text : source} wrap={wrap} />
 			)}
-			{view === "pretty" && described.reason && <div className="notice info">{described.reason} Raw source is shown instead.</div>}
+			{!structured && described.reason && (
+				<p className="resp__hint">{described.reason.includes("Raw source") ? described.reason : `${described.reason} Raw source is shown instead.`}</p>
+			)}
 		</div>
 	);
 }
 
 function HeadersPanel({ headers = [] }) {
-	if (headers.length === 0) return <p className="field-hint">This response returned no headers.</p>;
+	if (headers.length === 0)
+		return (
+			<EmptyState size="sm" title="No headers">
+				This response returned no headers.
+			</EmptyState>
+		);
 	return (
-		<dl className="header-table">
-			{headers.map((header, index) => (
-				<div className="header-row" key={`${header.name}-${index}`}>
-					<dt>{header.name}</dt>
-					<dd>{header.value}</dd>
-				</div>
-			))}
-		</dl>
+		<div className="table-wrap">
+			<table className="table resp__table">
+				<caption className="sr-only">Response headers in the order they were received</caption>
+				<thead>
+					<tr>
+						<th scope="col">Name</th>
+						<th scope="col">Value</th>
+					</tr>
+				</thead>
+				<tbody>
+					{headers.map((header, index) => (
+						<tr key={`${header.name}-${index}`}>
+							<td className="resp__mono resp__header-name">{header.name}</td>
+							<td className="resp__mono resp__header-value">{header.value}</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	);
+}
+
+/** Splits each Set-Cookie header into name, value and attributes. Order is kept. */
+function setCookiesOf(headers = []) {
+	return headers
+		.filter((header) => header.name.toLowerCase() === "set-cookie")
+		.map((header, index) => {
+			const [pair = "", ...attributes] = String(header.value ?? "").split(";");
+			const split = pair.indexOf("=");
+			return {
+				key: index,
+				name: (split === -1 ? pair : pair.slice(0, split)).trim(),
+				value: split === -1 ? "" : pair.slice(split + 1).trim(),
+				attributes: attributes.map((item) => item.trim()).filter(Boolean),
+			};
+		});
+}
+
+function CookiesPanel({ cookies }) {
+	if (cookies.length === 0)
+		return (
+			<EmptyState size="sm" title="No cookies set">
+				This response sent no Set-Cookie headers. The Cookies panel in the navigator lists the stored jar.
+			</EmptyState>
+		);
+	return (
+		<div className="table-wrap">
+			<table className="table resp__table">
+				<caption className="sr-only">Cookies set by this response</caption>
+				<thead>
+					<tr>
+						<th scope="col">Name</th>
+						<th scope="col">Value</th>
+						<th scope="col">Attributes</th>
+					</tr>
+				</thead>
+				<tbody>
+					{cookies.map((cookie) => (
+						<tr key={cookie.key}>
+							<td className="resp__mono resp__header-name">{cookie.name}</td>
+							<td className="resp__mono resp__header-value">{cookie.value === "" ? <span className="resp__faint">(empty)</span> : cookie.value}</td>
+							<td className="resp__mono resp__header-value">{cookie.attributes.join("; ") || <span className="resp__faint">None</span>}</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
 	);
 }
 
@@ -77,218 +222,209 @@ function DetailsPanel({ result }) {
 	const undecoded = response?.body?.omittedReason === "unsupported_encoding";
 	const dispatched = result.effectCertainty === "may_have_reached_target";
 	const executedUrl = response?.executedUrl ?? result.executedUrl ?? null;
+	const firstByte = response?.timing?.firstByteMs;
 	return (
-		<div className="details-grid">
-			<section className="details-card">
-				<h3>Timing and size</h3>
-				<dl>
+		<div className="resp__details">
+			<section className="resp__section">
+				<h3 className="section-title">Timing and size</h3>
+				<dl className="facts">
 					<dt>Outcome</dt>
 					<dd>{OUTCOME_LABELS[result.outcome] ?? result.outcome}</dd>
 					<dt>Total</dt>
-					<dd>{formatDuration(response?.timing?.totalMs)}</dd>
+					<dd className="num">{formatDuration(response?.timing?.totalMs)}</dd>
 					<dt>First byte</dt>
-					<dd>
-						{response?.timing?.firstByteMs === null || response?.timing?.firstByteMs === undefined
-							? "not received"
-							: formatDuration(response.timing.firstByteMs)}
-					</dd>
+					<dd className="num">{firstByte === null || firstByte === undefined ? "Not received" : formatDuration(firstByte)}</dd>
 					<dt>Received body</dt>
-					<dd>{formatBytes(response?.size?.receivedBodyBytes)}</dd>
+					<dd className="num">{formatBytes(response?.size?.receivedBodyBytes)}</dd>
 					<dt>Decoded body</dt>
-					<dd>{undecoded ? "not decoded (encoding unsupported)" : formatBytes(response?.size?.decodedBodyBytes)}</dd>
+					<dd className="num">{undecoded ? "Not decoded (encoding unsupported)" : formatBytes(response?.size?.decodedBodyBytes)}</dd>
 					{response?.body?.historyBodyTruncated && (
 						<>
 							<dt>History body</dt>
-							<dd>{formatBytes(response.size.persistedBodyBytes)} kept</dd>
+							<dd className="num">{formatBytes(response.size.persistedBodyBytes)} kept</dd>
 						</>
 					)}
 					<dt>Timeout</dt>
-					<dd>{formatDuration(response?.timeoutMs)}</dd>
+					<dd className="num">{formatDuration(response?.timeoutMs)}</dd>
+					{response?.httpVersion && (
+						<>
+							<dt>HTTP version</dt>
+							<dd className="num">{response.httpVersion}</dd>
+						</>
+					)}
 				</dl>
 			</section>
-			<section className="details-card">
-				<h3>Resolution</h3>
-				<dl>
+			<section className="resp__section">
+				<h3 className="section-title">Resolution</h3>
+				<dl className="facts">
 					<dt>Executed URL</dt>
-					<dd>{dispatched ? (executedUrl ?? "dispatched") : "not dispatched"}</dd>
+					<dd className={dispatched && executedUrl ? "resp__mono" : undefined}>{dispatched ? (executedUrl ?? "Dispatched") : "Not dispatched"}</dd>
 					<dt>Effect certainty</dt>
-					<dd>{dispatched ? "may have reached the target" : "not dispatched"}</dd>
+					<dd>{dispatched ? "May have reached the target" : "Not dispatched"}</dd>
 					<dt>Persistence</dt>
 					<dd>
 						{result.persistence?.state ?? "saved"}
-						{result.persistence?.warning ? ` — ${result.persistence.warning}` : ""}
+						{result.persistence?.warning && <span className="resp__faint"> ({result.persistence.warning})</span>}
 					</dd>
 				</dl>
 			</section>
-			<section className="details-card">
-				<h3>Variable resolution</h3>
+			<section className="resp__section">
+				<h3 className="section-title">Variable resolution</h3>
 				{trace.length === 0 ? (
-					<p className="field-hint">No variables were interpolated for this send.</p>
+					<p className="resp__hint">No variables were interpolated for this send.</p>
 				) : (
-					<ul className="trace-list">
+					<ul className="rows resp__trace">
 						{trace.map((entry, index) => (
 							<li key={`${entry.field}-${entry.variable}-${index}`}>
-								<code>{entry.variable}</code>
-								<span>
-									from {entry.scope} → {entry.field}
+								<code className="resp__mono">{entry.variable}</code>
+								<span className="resp__faint">
+									from {entry.scope} into {entry.field}
 								</span>
 							</li>
 						))}
 					</ul>
 				)}
 			</section>
-			{(result.warnings ?? []).length > 0 && (
-				<section className="details-card">
-					<h3>Warnings</h3>
-					{result.warnings.map((warning, index) => (
-						<div className="notice warning" key={`${warning.code}-${index}`}>
-							{warning.message}
-						</div>
-					))}
-				</section>
-			)}
 		</div>
 	);
 }
 
 export function ResponseViewer({ onCopyUrl, onInvestigate, result }) {
 	const [tab, setTab] = useState("body");
-	const tabs = useRovingTabs();
 	if (!result) return null;
 	const response = result.response;
 	const status = response?.status ?? null;
 	const errorMessage = result.error?.message;
-	const hasLocation = response?.headers?.some((header) => header.name.toLowerCase() === "location");
+	const headers = response?.headers ?? [];
+	const hasLocation = headers.some((header) => header.name.toLowerCase() === "location");
+	const canCopyRedirect = status !== null && status >= 300 && status < 400 && hasLocation;
+	const canInvestigate = Boolean(onInvestigate && result.executionId && isFailureResult(result));
 	const scriptResults = scriptResultsOf(result);
 	const scriptCount = scriptResults ? scriptCounts(scriptResults) : null;
+	const cookies = setCookiesOf(headers);
+	const warnings = result.warnings ?? [];
+	const outcomeLabel = OUTCOME_LABELS[result.outcome] ?? result.outcome;
+	const guide = result.outcome === "response" && !result.error ? null : failureGuide(result);
+	const dispatched = result.effectCertainty === "may_have_reached_target";
+	const activeTab = tab === "tests" && !scriptResults ? "body" : tab;
+
 	return (
-		<section aria-label="Response" className="response-area">
-			<div className="response-toolbar">
-				<div className="response-summary">
+		<section aria-label="Response" className="resp" data-testid="response">
+			<header className="resp__bar" data-testid="response-toolbar">
+				<div className="resp__summary" data-testid="response-summary">
 					{response ? (
-						<>
-							<span className={`status-pill ${statusClass(status)}`}>
-								{status} {response.statusText}
-							</span>
-							<span className="response-metric">
-								<strong>{formatDuration(response.timing.totalMs)}</strong>total
-							</span>
-							<span className="response-metric">
-								<strong>{formatBytes(response.size.decodedBodyBytes)}</strong>decoded
-							</span>
-							<span className="response-metric">
-								<strong>{formatBytes(response.size.receivedBodyBytes)}</strong>received
-							</span>
-							{response.httpVersion && (
-								<span className="response-metric">
-									<strong>HTTP {response.httpVersion}</strong>version
-								</span>
-							)}
-						</>
+						<span className="resp__status" data-testid="response-status">
+							<StatusCode status={status} text={response.statusText} />
+						</span>
 					) : (
-						<span className={`status-pill ${result.outcome === "cancelled" ? "unknown" : "danger"}`}>
-							{OUTCOME_LABELS[result.outcome] ?? result.outcome}
+						<span className={`resp__status resp__status--${guide?.tone ?? "fail"}`} data-testid="response-status">
+							{outcomeLabel}
 						</span>
 					)}
-					{errorMessage && <span className="field-hint">{errorMessage}</span>}
+					{response && (
+						<dl className="resp__metrics">
+							<div className="resp__metric">
+								<dt>Time</dt>
+								<dd className="num">{formatDuration(response.timing?.totalMs)}</dd>
+							</div>
+							<div className="resp__metric">
+								<dt>Size</dt>
+								<dd className="num">{formatBytes(response.size?.decodedBodyBytes)}</dd>
+							</div>
+							{response.size?.receivedBodyBytes !== response.size?.decodedBodyBytes && (
+								<div className="resp__metric">
+									<dt>Received</dt>
+									<dd className="num">{formatBytes(response.size?.receivedBodyBytes)}</dd>
+								</div>
+							)}
+						</dl>
+					)}
+					{response && result.outcome && result.outcome !== "response" && <Badge tone="warn">{outcomeLabel}</Badge>}
 				</div>
-				{status !== null && status >= 300 && status < 400 && hasLocation && (
-					<button className="button" type="button" onClick={() => onCopyUrl(response)}>
-						<MaterialIcon size={18}>content_copy</MaterialIcon>
-						<span className="button-label">Copy resolved URL</span>
-					</button>
-				)}
-				{onInvestigate && result?.executionId && isFailureResult(result) && (
-					<button className="primary-button" type="button" onClick={() => onInvestigate(result.executionId)}>
-						<MaterialIcon size={18}>search</MaterialIcon>
-						<span className="button-label">Investigate failure</span>
-					</button>
-				)}
-			</div>
-			{(result.warnings ?? []).map((warning, index) => (
-				<div className="notice info" key={`${warning.code}-${index}`} style={{ margin: "10px 16px 0" }}>
-					{warning.message}
+				<div className="resp__actions">
+					{canCopyRedirect && (
+						<Button icon={Link2} size="sm" variant="ghost" onClick={() => onCopyUrl(response)}>
+							Copy redirect URL
+						</Button>
+					)}
+					{canInvestigate && (
+						<Button icon={SearchCheck} size="sm" onClick={() => onInvestigate(result.executionId)}>
+							Investigate failure
+						</Button>
+					)}
 				</div>
-			))}
-			<div className="response-tabs" role="tablist" aria-label="Response sections" ref={tabs.listRef} onKeyDown={tabs.onKeyDown}>
-				<button
-					aria-controls="response-panel-body"
-					aria-selected={tab === "body"}
-					className="editor-tab"
-					id="response-tab-body"
-					role="tab"
-					tabIndex={tab === "body" ? 0 : -1}
-					type="button"
-					onClick={() => setTab("body")}
-				>
-					Body
-				</button>
-				<button
-					aria-controls="response-panel-headers"
-					aria-selected={tab === "headers"}
-					className="editor-tab"
-					id="response-tab-headers"
-					role="tab"
-					tabIndex={tab === "headers" ? 0 : -1}
-					type="button"
-					onClick={() => setTab("headers")}
-				>
-					Headers{response ? <span className="badge">{response.headers.length}</span> : null}
-				</button>
-				<button
-					aria-controls="response-panel-details"
-					aria-selected={tab === "details"}
-					className="editor-tab"
-					id="response-tab-details"
-					role="tab"
-					tabIndex={tab === "details" ? 0 : -1}
-					type="button"
-					onClick={() => setTab("details")}
-				>
-					Details
-				</button>
-				{scriptResults && (
-					<button
-						aria-controls="response-panel-tests"
-						aria-selected={tab === "tests"}
-						className="editor-tab"
-						id="response-tab-tests"
-						role="tab"
-						tabIndex={tab === "tests" ? 0 : -1}
-						type="button"
-						onClick={() => setTab("tests")}
-					>
-						Tests
-						<span className="badge">{scriptCount.passed + scriptCount.failed}</span>
-					</button>
-				)}
-			</div>
-			<div
-				aria-labelledby={`response-tab-${tab}`}
-				className={`response-panel${response ? "" : " is-empty"}`}
-				id={`response-panel-${tab}`}
-				role="tabpanel"
-			>
-				{tab === "body" &&
-					(response ? (
+			</header>
+
+			{guide && (
+				<Notice className="resp__note" title={guide.title} tone={guide.tone}>
+					{errorMessage && <span className="resp__error">{errorMessage} </span>}
+					{guide.next}
+					{dispatched && !response && " The request may have reached the target before it stopped."}
+				</Notice>
+			)}
+			{!guide && errorMessage && (
+				<Notice className="resp__note" tone="warn">
+					{errorMessage}
+				</Notice>
+			)}
+			{warnings.length > 0 && (
+				<ul className="resp__warnings">
+					{warnings.map((warning, index) => (
+						<li key={`${warning.code}-${index}`}>
+							<Notice role="note" tone="info">
+								{warning.message}
+							</Notice>
+						</li>
+					))}
+				</ul>
+			)}
+
+			<Tabs className="resp__tabs" idPrefix="response" value={activeTab} onChange={setTab}>
+				<TabList label="Response sections">
+					<Tab value="body">Body</Tab>
+					<Tab count={response ? headers.length : null} value="headers">
+						Headers
+					</Tab>
+					<Tab count={response ? cookies.length : null} value="cookies">
+						Cookies
+					</Tab>
+					{scriptResults && (
+						<Tab count={scriptCount.passed + scriptCount.failed} value="tests">
+							Tests
+						</Tab>
+					)}
+					<Tab value="details">Details</Tab>
+				</TabList>
+				<TabPanel className="resp__panel" value="body">
+					{response ? (
 						<BodyPanel key={result.executionId ?? "live"} response={response} />
 					) : (
-						<div className="response-placeholder">
-							<MaterialIcon size={28}>error_outline</MaterialIcon>
-							<span>{errorMessage ?? "No HTTP response was produced for this send."}</span>
-							{result.error?.code === "TARGET_BLOCKED" && (
-								<span className="field-hint">
-									Tracer blocks addresses that are not publicly routable. Only the seeded local demo target on
-									127.0.0.1:8000 is exempt.
-								</span>
-							)}
-							<span className="field-hint">Open the Details tab for effect certainty and persistence.</span>
-						</div>
-					))}
-				{tab === "headers" && <HeadersPanel headers={response?.headers} />}
-				{tab === "details" && <DetailsPanel result={result} />}
-				{tab === "tests" && <ScriptResults results={scriptResults} />}
-			</div>
+						<EmptyState size="sm" title="No response body">
+							{errorMessage ?? "No HTTP response was produced for this send."} The Details tab shows effect certainty and persistence.
+						</EmptyState>
+					)}
+				</TabPanel>
+				<TabPanel className="resp__panel" value="headers">
+					{response ? (
+						<HeadersPanel headers={headers} />
+					) : (
+						<EmptyState size="sm" title="No headers">
+							No response arrived, so there are no headers.
+						</EmptyState>
+					)}
+				</TabPanel>
+				<TabPanel className="resp__panel" value="cookies">
+					<CookiesPanel cookies={cookies} />
+				</TabPanel>
+				{scriptResults && (
+					<TabPanel className="resp__panel" value="tests">
+						<ScriptResults results={scriptResults} />
+					</TabPanel>
+				)}
+				<TabPanel className="resp__panel" value="details">
+					<DetailsPanel result={result} />
+				</TabPanel>
+			</Tabs>
 		</section>
 	);
 }

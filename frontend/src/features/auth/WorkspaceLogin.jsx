@@ -1,72 +1,104 @@
 import { useState } from "react";
-import { TracerSymbol } from "../../shared/components/TracerBrand.jsx";
+import { Button, Field, TextInput } from "../../shared/ui/index.js";
+import { PRODUCT_TAGLINE } from "../product/product-content.js";
+
+// The seeded local-evaluation account. The previous sign-in screen showed these
+// values; they exist only in the local seed data, never in a real deployment.
+const DEMO_ACCOUNT = { name: "Alex Morgan", email: "alex.morgan@example.test", password: "password123" };
+
+const TRACE_NODES = [
+	{ id: "request", label: "Request", y: 24 },
+	{ id: "response", label: "Response", y: 96 },
+	{ id: "verdict", label: "Verdict", y: 168 },
+];
+
+/** The signature mark: one ink line through Request, Response and Verdict. */
+function TraceMark() {
+	return (
+		<svg aria-hidden="true" className="auth__trace" focusable="false" height="192" viewBox="0 0 160 192" width="160">
+			<line className="auth__trace-line" x1="12" x2="12" y1="24" y2="168" />
+			{TRACE_NODES.map((node) => (
+				<g key={node.id}>
+					<circle className={node.id === "verdict" ? "auth__trace-node auth__trace-node--end" : "auth__trace-node"} cx="12" cy={node.y} r="5" />
+					<text className="auth__trace-label" dominantBaseline="middle" x="32" y={node.y}>
+						{node.label}
+					</text>
+				</g>
+			))}
+		</svg>
+	);
+}
 
 export function WorkspaceLogin({ error = "", loading = false, onLogin = () => {} }) {
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
+
 	const submit = (event) => {
 		event.preventDefault();
 		onLogin(email.trim(), password);
 	};
+
+	const signInWithDemo = () => {
+		setEmail(DEMO_ACCOUNT.email);
+		setPassword(DEMO_ACCOUNT.password);
+		onLogin(DEMO_ACCOUNT.email, DEMO_ACCOUNT.password);
+	};
+
 	return (
-		<main className="workspace-login-page">
-			<section aria-labelledby="workspace-login-title" className="workspace-login-card">
-				<div className="workspace-login-mark">
-					<span className="brand-mark">
-						<TracerSymbol size={26} />
-					</span>
-				</div>
-				<h1 id="workspace-login-title">Sign in</h1>
-				<p className="workspace-login-subtitle">to continue to Tracer</p>
-				<form onSubmit={submit}>
-					<div className="outlined-input">
-						<input
+		<main className="auth">
+			<section aria-label="About Tracer" className="auth__intro">
+				<p className="auth__name">Tracer</p>
+				<p className="auth__tagline">{PRODUCT_TAGLINE}</p>
+				<TraceMark />
+			</section>
+
+			<section aria-labelledby="auth-title" className="auth__panel" data-testid="sign-in">
+				<form className="auth__form" onSubmit={submit}>
+					<h1 className="auth__title" id="auth-title">
+						Sign in
+					</h1>
+					<Field id="workspace-email" label="Email">
+						<TextInput
 							autoComplete="username"
 							disabled={loading}
-							id="workspace-email"
 							inputMode="email"
-							placeholder=" "
+							name="email"
 							required
 							type="email"
 							value={email}
 							onChange={(event) => setEmail(event.target.value)}
 						/>
-						<label htmlFor="workspace-email">Email</label>
-					</div>
-					<div className="outlined-input">
-						<input
+					</Field>
+					<Field id="workspace-password" label="Password">
+						<TextInput
 							autoComplete="current-password"
 							disabled={loading}
-							id="workspace-password"
 							name="password"
-							placeholder=" "
 							required
 							type="password"
 							value={password}
 							onChange={(event) => setPassword(event.target.value)}
 						/>
-						<label htmlFor="workspace-password">Password</label>
+					</Field>
+					<div className="auth__actions" data-testid="sign-in-actions">
+						<Button className="auth__submit" pending={loading} size="lg" type="submit" variant="primary">
+							{loading ? "Signing in" : "Sign in"}
+						</Button>
 					</div>
 					{error && (
-						<p className="workspace-login-error" role="alert">
+						<p className="auth__error" role="alert">
 							{error}
 						</p>
 					)}
-					<aside className="workspace-login-hint">
-						Seeded demo sign-in: <strong>alex.morgan@example.test</strong> with password <strong>password123</strong>. This
-						account exists only for local evaluation.
-					</aside>
-					<div className="workspace-login-actions">
-						<button className="primary-button" disabled={loading} type="submit">
-							{loading ? "Signing in…" : "Next"}
-						</button>
-					</div>
 				</form>
+
+				<div className="auth__demo">
+					<p className="auth__demo-text">Local evaluation build with a seeded demo account.</p>
+					<Button disabled={loading} size="sm" variant="ghost" onClick={signInWithDemo}>
+						Sign in as {DEMO_ACCOUNT.name}
+					</Button>
+				</div>
 			</section>
-			<footer className="workspace-login-footer">
-				<span>English (United States)</span>
-				<span>Local evaluation build</span>
-			</footer>
 		</main>
 	);
 }

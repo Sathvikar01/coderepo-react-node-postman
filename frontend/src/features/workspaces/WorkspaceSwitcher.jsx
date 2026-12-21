@@ -1,11 +1,13 @@
-import { Menu } from "../../shared/components/Menu.jsx";
+import { Check, History, MessageSquareText, Plus, Users } from "lucide-react";
+import { Badge, Menu } from "../../shared/ui/index.js";
 import { roleLabel } from "./workspace-permissions.js";
-import "./workspace.css";
 
-// Collaboration belongs in the Phase-30 command rail, not in a second header.
-// This component intentionally renders one icon command. Workspace selection,
-// management, activity, and reviews live inside its menu so the Figma workbench
-// keeps the original rail -> resource index -> canvas topology.
+const ROLE_TONE = { OWNER: "info", EDITOR: "neutral", VIEWER: "warn" };
+
+/**
+ * Top-bar workspace switcher: shows the current workspace and the user's role.
+ * Its menu lists every workspace and the collaboration actions.
+ */
 export function WorkspaceSwitcher({
 	activeWorkspaceId,
 	capabilities,
@@ -18,48 +20,49 @@ export function WorkspaceSwitcher({
 	workspaces,
 }) {
 	const active = workspaces.find((workspace) => workspace._id === activeWorkspaceId) ?? null;
-	const canManageMembers = capabilities?.manageMembers === true;
-	const canRename = capabilities?.renameWorkspace === true;
+	const canManage = capabilities?.manageMembers === true || capabilities?.renameWorkspace === true;
 	const canViewActivity = capabilities?.viewActivity === true;
 
-	const workspaceItems = workspaces.map((workspace) => ({
-		icon: workspace._id === activeWorkspaceId ? "check" : "workspaces",
-		label: `${workspace.name} · ${roleLabel(workspace.role)}${workspace.isPersonal ? " · personal" : ""}`,
-		onSelect: () => onSelectWorkspace(workspace._id),
-	}));
+	const workspaceItems = workspaces.map((workspace) => {
+		const current = workspace._id === activeWorkspaceId;
+		return {
+			hint: current ? "Current" : `${roleLabel(workspace.role)}${workspace.isPersonal ? ", personal" : ""}`,
+			icon: current ? Check : null,
+			label: workspace.name,
+			onSelect: () => {
+				if (!current) onSelectWorkspace(workspace._id);
+			},
+		};
+	});
 
 	return (
 		<Menu
+			className="wsswitch"
 			items={[
-				{
-					disabled: true,
-					icon: "workspaces",
-					label: active ? `Current: ${active.name} · ${roleLabel(role)}` : "No active workspace",
-				},
-				{ separator: true },
 				...workspaceItems,
 				{ separator: true },
-				{ icon: "group", label: "Manage workspace…", onSelect: onManage },
-				{ icon: "add", label: "New workspace…", onSelect: onCreate },
+				{ icon: Users, label: canManage ? "Manage members" : "View members", onSelect: onManage },
 				{
 					disabled: !canViewActivity,
-					icon: "history",
-					label: "Workspace activity",
+					hint: canViewActivity ? null : "No access",
+					icon: History,
+					label: "Activity",
 					onSelect: onOpenActivity,
 				},
-				{ icon: "rate_review", label: "Reviews", onSelect: onOpenReviews },
+				{ icon: MessageSquareText, label: "Reviews", onSelect: onOpenReviews },
 				{ separator: true },
-				{
-					disabled: !(canManageMembers || canRename),
-					icon: "info",
-					label: canManageMembers || canRename ? "You can manage this workspace" : "Viewer: read-only workspace",
-					onSelect: onManage,
-				},
+				{ icon: Plus, label: "Create workspace", onSelect: onCreate },
 			]}
 			label={active ? `Workspace: ${active.name}` : "Workspace"}
-			side="right"
-			trigger="workspaces"
-			triggerClassName="icon-button rail-command"
-		/>
+			size="sm"
+		>
+			<span className="sr-only">Workspace: </span>
+			<span className="wsswitch__name">{active?.name ?? "No workspace"}</span>
+			{active && (
+				<Badge className="wsswitch__role" tone={ROLE_TONE[role] ?? "neutral"}>
+					{roleLabel(role)}
+				</Badge>
+			)}
+		</Menu>
 	);
 }
