@@ -1,0 +1,9 @@
+# Gaps that lci cannot run on a Windows host. Hosted GitHub Actions still runs them.
+# Checked by hand for the Trace rail redesign: root bun run test, frontend build,
+# backend node --check, and the three browser E2E scripts (phase30,
+# direct-review-promotion, change-safety) against a local seeded stack.
+accept_skips:
+  - job:baseline-gate.yml/contract
+  - job:phase30-e2e-load.yml/browser-e2e
+  - job:phase30-e2e-load.yml/locust-load
+  - runs-on:ubuntu-latest
