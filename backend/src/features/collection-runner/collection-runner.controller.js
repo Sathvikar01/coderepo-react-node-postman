@@ -49,6 +49,16 @@ const startSchema = z
 		iterations: z.number().int().min(1).max(RUN_LIMITS.iterationsPerRun).default(1),
 		stopOnFailure: z.boolean().default(true),
 		variables: z.array(runVariableSchema).max(RUN_LIMITS.variablesPerRun).default([]),
+		// One object for each iteration, from a CSV or JSON file.
+		data: z
+			.array(
+				z
+					.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "A data column name must be a valid variable name."), z.string())
+					.refine((row) => utf8Bytes(JSON.stringify(row)) <= RUN_LIMITS.dataRowBytes, "A data row is limited to 16 KiB."),
+			)
+			.max(RUN_LIMITS.iterationsPerRun, `A data file may hold at most ${RUN_LIMITS.iterationsPerRun} rows.`)
+			.refine((rows) => utf8Bytes(JSON.stringify(rows)) <= RUN_LIMITS.dataBytes, "A data file is limited to 256 KiB.")
+			.optional(),
 	})
 	.strict();
 

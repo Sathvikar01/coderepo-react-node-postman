@@ -4,6 +4,7 @@ import { getConfig } from "../../shared/config/index.js";
 import { collectionRepository } from "../collections/collection.repository.js";
 import { environmentRepository } from "../environments/environment.repository.js";
 import { executionService } from "../executions/execution.service.js";
+import { copySession, sessionVariables } from "../variables/session-variables.js";
 import { collectionRunRepository } from "./collection-run.repository.js";
 import { RUN_LIMITS } from "./run-limits.js";
 import { buildRunPlan } from "./run-plan.js";
@@ -18,8 +19,9 @@ import { assertionCountsOf, failureReasonOf, stepPassed, summarizeSteps } from "
 // Variable scopes, lowest to highest precedence:
 //   1. initial  - run inputs supplied when the run starts.
 //   2. collection / environment - the persisted scopes (environment wins).
-//   3. run      - writes made by scripts during this run, propagated to later steps.
-//   4. request/script - the current step's script writes; they fold into run scope.
+//   3. data     - the row of the data file for this iteration.
+//   4. run      - writes made by scripts during this run, propagated to later steps.
+//   5. request/script - the current step's script writes; they fold into run scope.
 // Run and script writes live only in memory for the duration of the run, so a run
 // never corrupts persisted environments or collections.
 
@@ -84,6 +86,7 @@ function presentRun(record, { includeResults = true } = {}) {
 			iterations: record.input?.iterations ?? 1,
 			stopOnFailure: record.input?.stopOnFailure !== false,
 			variableKeys: (record.input?.variables ?? []).map((variable) => variable.key),
+			dataRows: record.input?.data?.length ?? 0,
 		},
 		status: record.status,
 		stopReason: record.stopReason ?? null,
@@ -102,6 +105,7 @@ export function createCollectionRunnerService({
 	collections = collectionRepository,
 	environments = environmentRepository,
 	executions = executionService,
+	sessions = sessionVariables,
 } = {}) {
 	const active = new Map();
 	// Admission reservations. A slot is claimed synchronously, before the first await
@@ -172,6 +176,11 @@ export function createCollectionRunnerService({
 		// never rewrite the results of a run another writer has already finalized.
 		const persist = (patch) => repository.transition(profileId, record.runId, "running", patch);
 		const runWrites = new Map();
+		const data = record.input?.data ?? [];
+		// The run starts with the values this person's scripts saved before, and keeps its own copy.
+		const session = copySession(
+			sessions.session({ profileId, workspaceId, environmentId: record.environmentId ?? null, collectionId: record.collectionId }),
+		);
 		const deadlineAt = Date.now() + RUN_LIMITS.durationMs;
 		let stopReason = null;
 		let status = "completed";
@@ -214,7 +223,16 @@ export function createCollectionRunnerService({
 								: {}),
 						},
 					},
-					{ rateLimit: false, workspaceId, runScope: { initial: initialVariables, writes: runWrites } },
+					{
+						rateLimit: false,
+						workspaceId,
+						runScope: {
+							initial: initialVariables,
+							writes: new Map([...Object.entries(data[step.iteration - 1] ?? {}), ...runWrites]),
+							session,
+							info: { iteration: step.iteration - 1, iterationCount: plan.iterations, data: Object.entries(data[step.iteration - 1] ?? {}) },
+						},
+					},
 				);
 			} catch (error) {
 				failure = error;
@@ -306,7 +324,13 @@ export function createCollectionRunnerService({
 					"This environment changed after it was selected. Reload the environment and run again.",
 				);
 		}
-		const plan = buildRunPlan({ collection, selection: input.selection, iterations: input.iterations });
+		const data = input.data ?? [];
+		const plan = buildRunPlan({ collection, selection: input.selection, iterations: data.length || input.iterations });
+		plainRunVariables(
+			[...new Set(data.flatMap((row) => Object.keys(row)))].map((name) => ({ key: name })),
+			collection,
+			environment,
+		);
 		const initialVariables = plainRunVariables(input.variables, collection, environment);
 		const startedAt = new Date();
 		const storedInput = {
@@ -314,6 +338,7 @@ export function createCollectionRunnerService({
 			iterations: plan.iterations,
 			stopOnFailure: input.stopOnFailure !== false,
 			variables: (input.variables ?? []).map((variable) => ({ key: variable.key, value: String(variable.value ?? "") })),
+			...(data.length > 0 ? { data } : {}),
 		};
 		const created = await repository.create({
 			ownerProfileId: profileId,
@@ -430,6 +455,7 @@ export function createCollectionRunnerService({
 			iterations: record.input?.iterations ?? 1,
 			stopOnFailure: record.input?.stopOnFailure !== false,
 			variables: record.input?.variables ?? [],
+			...(record.input?.data ? { data: record.input.data } : {}),
 			...(record.environmentId ? { environmentId: record.environmentId } : {}),
 		}, scope);
 	}
