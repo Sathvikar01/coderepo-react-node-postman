@@ -299,7 +299,7 @@ describe("authentication templates", () => {
 	});
 
 	test("an unknown auth mode fails clearly", () => {
-		const snippet = generateSnippet(makeRequest({ auth: { mode: "oauth2" } }), "curl");
+		const snippet = generateSnippet(makeRequest({ auth: { mode: "hawk" } }), "curl");
 		expect(snippet.ok).toBe(false);
 		expect(snippet.errors[0].code).toBe("AUTH_UNSUPPORTED");
 	});
@@ -407,5 +407,82 @@ describe("clipboard copy", () => {
 
 	test("reports failure when no clipboard writer exists", async () => {
 		expect(await writeClipboard("code", null)).toBe(false);
+	});
+});
+
+describe("newer request types", () => {
+	const file = { fileId: "a".repeat(24), name: 'my "report".csv', contentType: "text/csv", size: 1, sha256: "0".repeat(64) };
+	const form = makeRequest({
+		method: "POST",
+		headers: [{ key: "Content-Type", value: "multipart/form-data", enabled: true }],
+		body: {
+			mode: "formdata",
+			rows: [
+				{ key: "title", value: "it's @x", enabled: true, type: "text" },
+				{ key: "report", value: "", enabled: true, type: "file", file },
+				{ key: "off", value: "1", enabled: false, type: "text" },
+			],
+		},
+	});
+
+	test("form-data uses the multipart support of each client", () => {
+		const curl = codeFor(form, "curl");
+		expect(curl).toContain("--form-string 'title=it'\\''s @x'");
+		expect(curl).toContain('--form \'report=@"my \\"report\\".csv";type=text/csv\'');
+		for (const format of ["curl", "javascript", "node", "python"]) {
+			expect(codeFor(form, format)).not.toContain("multipart/form-data");
+			expect(codeFor(form, format)).not.toContain("off");
+			expect(generateSnippet(form, format).warnings.map((item) => item.code)).toContain("LOCAL_FILE");
+		}
+		expect(codeFor(form, "javascript")).toContain("await openAsBlob(");
+		expect(codeFor(form, "node")).toContain('"Content-Type": multipart.headers.get("content-type")');
+		expect(codeFor(form, "python")).toContain("files=[");
+		for (const format of ["javascript", "node"]) new Bun.Transpiler({ loader: "js" }).transformSync(codeFor(form, format));
+	});
+
+	test("a binary body reads the file", () => {
+		const request = makeRequest({ method: "PUT", body: { mode: "binary", file: { ...file, name: "a.bin" } } });
+		expect(codeFor(request, "curl")).toContain("--data-binary '@a.bin'");
+		expect(codeFor(request, "node")).toContain('readFileSync("a.bin")');
+		expect(codeFor(request, "python")).toContain('data=open("a.bin", "rb")');
+		expect(codeFor(request, "javascript")).toContain("text/csv");
+	});
+
+	test("GraphQL is sent as JSON, also with a bare reference in the variables", () => {
+		const request = makeRequest({ method: "POST", body: { mode: "graphql", query: "{ a }", variables: '{ "n": {{n}} }', operationName: "" } });
+		expect(codeFor(request, "curl")).toContain('--data-raw \'{"query":"{ a }","variables":{ "n": {{n}} }}\'');
+		expect(codeFor(request, "curl")).toContain("Content-Type: application/json");
+	});
+
+	test("path variables fill the address", () => {
+		const request = makeRequest({
+			urlTemplate: "https://api.test/orders/:id/items/:item?x=:id",
+			pathVariables: [
+				{ key: "id", value: "{{order}} 1", enabled: true },
+				{ key: "item", value: "", enabled: true },
+			],
+		});
+		const snippet = generateSnippet(request, "curl");
+		expect(snippet.code).toContain("https://api.test/orders/{{order}}%201/items/:item?x=:id");
+		expect(snippet.warnings.map((item) => item.code)).toEqual(["PATH_VARIABLE_EMPTY"]);
+	});
+
+	test("Digest works in cURL and Python, and the others say that they cannot", () => {
+		const request = makeRequest({ auth: { mode: "digest", usernameTemplate: "ada", passwordTemplate: "{{pw}}" } });
+		expect(codeFor(request, "curl")).toContain("--digest \\\n  --user 'ada:{{pw}}'");
+		expect(codeFor(request, "python")).toContain('auth=HTTPDigestAuth("ada", "{{pw}}")');
+		expect(generateSnippet(request, "node").errors[0].message).toContain("Use the cURL or Python code");
+	});
+
+	test("OAuth 2.0 gives a token placeholder and no client secret", () => {
+		const request = makeRequest({ auth: { mode: "oauth2", grant: "client_credentials", clientSecretTemplate: "{{client_secret}}" } });
+		const snippet = generateSnippet(request, "python");
+		expect(snippet.code).toContain("Bearer {{access_token}}");
+		expect(snippet.code).not.toContain("client_secret");
+		expect(snippet.warnings[0].code).toBe("OAUTH_TOKEN_PLACEHOLDER");
+	});
+
+	test("custom methods are kept", () => {
+		expect(codeFor(makeRequest({ method: "PROPFIND" }), "curl")).toContain("--request PROPFIND");
 	});
 });

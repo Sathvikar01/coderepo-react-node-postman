@@ -8,9 +8,14 @@
 // Send-only auth overrides live in separate workspace state and are
 // deliberately not part of this boundary: `authOverride` is not read here.
 
-const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
-const BODY_MODES = new Set(["none", "json", "text", "urlencoded"]);
-const AUTH_MODES = new Set(["inherit", "none", "bearer", "basic", "apiKey"]);
+// Mirrors isRequestMethod, AUTH_MODES and PATH_VARIABLE in
+// backend/src/shared/utils/request-model.js.
+const METHOD = /^(?!(?:CONNECT|TRACE|TRACK)$)[A-Z][A-Z0-9_-]{0,31}$/;
+const BODY_MODES = new Set(["none", "json", "text", "urlencoded", "formdata", "binary", "graphql"]);
+const AUTH_MODES = new Set(["inherit", "none", "bearer", "basic", "apiKey", "digest", "oauth2"]);
+const PATH_VARIABLE = /(?<=[^/:]\/):([A-Za-z_][A-Za-z0-9_.-]*)(?=\/|$)/g;
+// The snippet never holds an access token. The reader puts one here.
+const TOKEN_PLACEHOLDER = "{{access_token}}";
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 // Mirrors MANAGED_TRANSPORT_HEADERS in
@@ -59,6 +64,23 @@ function appendQuery(url, pairs) {
 	return `${base}${glue}${encoded}${fragment}`;
 }
 
+const encodeSegment = (value) => encodeURIComponent(value).replaceAll("%7B%7B", "{{").replaceAll("%7D%7D", "}}");
+
+// Puts the value of each path variable into its segment. A segment without a
+// value stays as `:name`, so the reader sees what to fill in.
+function fillPath(url, rows, warnings) {
+	const values = new Map((rows ?? []).filter((row) => row?.enabled !== false).map((row) => [row.key, String(row.value ?? "").trim()]));
+	const end = url.search(/[?#]/);
+	const path = end === -1 ? url : url.slice(0, end);
+	const filled = path.replace(PATH_VARIABLE, (segment, name) => {
+		if (values.get(name)) return encodeSegment(values.get(name));
+		if (values.has(name))
+			warnings.push({ code: "PATH_VARIABLE_EMPTY", message: `The path variable "${name}" has no value, so the code keeps "${segment}".` });
+		return segment;
+	});
+	return end === -1 ? filled : filled + url.slice(end);
+}
+
 function resolveAuth(rawAuth, collectionAuth, fail) {
 	const auth = rawAuth ?? { mode: "none" };
 	if (!AUTH_MODES.has(auth.mode)) {
@@ -79,7 +101,7 @@ function resolveAuth(rawAuth, collectionAuth, fail) {
 
 // Expands auth into headers and query pairs exactly like the executor does.
 // Basic auth stays separate because every language encodes it differently.
-function expandAuth(auth, headers, queryPairs, urlNames, fail) {
+function expandAuth(auth, headers, queryPairs, urlNames, fail, warnings) {
 	const hasHeader = (name) => headers.some((header) => header.name.toLowerCase() === name);
 	if (auth.mode === "bearer") {
 		if (hasHeader("authorization")) {
@@ -89,7 +111,19 @@ function expandAuth(auth, headers, queryPairs, urlNames, fail) {
 		headers.push({ name: "Authorization", value: `Bearer ${String(auth.tokenTemplate ?? "")}` });
 		return null;
 	}
-	if (auth.mode === "basic") {
+	if (auth.mode === "oauth2") {
+		if (hasHeader("authorization")) {
+			fail("AUTH_CONFLICT", 'The header "Authorization" is defined more than once.');
+			return null;
+		}
+		headers.push({ name: "Authorization", value: `Bearer ${TOKEN_PLACEHOLDER}` });
+		warnings.push({
+			code: "OAUTH_TOKEN_PLACEHOLDER",
+			message: `The code does not get an OAuth 2.0 token. Replace ${TOKEN_PLACEHOLDER} with an access token.`,
+		});
+		return null;
+	}
+	if (auth.mode === "basic" || auth.mode === "digest") {
 		if (hasHeader("authorization")) {
 			fail("AUTH_CONFLICT", 'The header "Authorization" is defined more than once.');
 			return null;
@@ -126,10 +160,52 @@ function expandAuth(auth, headers, queryPairs, urlNames, fail) {
 	return null;
 }
 
+const filePart = (file) => ({
+	filename: String(file?.name ?? "").trim() || "path/to/file",
+	contentType: String(file?.contentType ?? "").trim() || "application/octet-stream",
+});
+
+// The variables text can hold `{{references}}` outside of strings, so it is not
+// always JSON yet. It then goes into the body exactly as written.
+function graphqlText(body) {
+	const entries = [`"query":${JSON.stringify(String(body.query ?? ""))}`];
+	const variables = String(body.variables ?? "").trim();
+	if (variables) {
+		try {
+			entries.push(`"variables":${JSON.stringify(JSON.parse(variables))}`);
+		} catch {
+			entries.push(`"variables":${variables}`);
+		}
+	}
+	const operationName = String(body.operationName ?? "").trim();
+	if (operationName) entries.push(`"operationName":${JSON.stringify(operationName)}`);
+	return `{${entries.join(",")}}`;
+}
+
+const CONTENT_TYPES = {
+	json: () => "application/json",
+	graphql: () => "application/json",
+	text: (body) => String(body.contentType ?? "").trim() || "text/plain",
+	urlencoded: () => URLENCODED_TYPE,
+	binary: (body) => filePart(body.file).contentType,
+};
+
 function normalizeBody(body) {
 	if (body.mode === "none") return { kind: "none" };
 	if (body.mode === "json") return { kind: "raw", text: String(body.text ?? "") };
 	if (body.mode === "text") return { kind: "raw", text: String(body.text ?? "") };
+	if (body.mode === "graphql") return { kind: "raw", text: graphqlText(body) };
+	if (body.mode === "binary") return { kind: "file", ...filePart(body.file) };
+	if (body.mode === "formdata")
+		return {
+			kind: "formdata",
+			parts: (body.rows ?? [])
+				.filter((row) => row?.enabled !== false && String(row?.key ?? "").trim())
+				.map((row) => ({
+					name: String(row.key).trim(),
+					...(row.type === "file" ? { file: filePart(row.file) } : { value: String(row.value ?? "") }),
+				})),
+		};
 	return {
 		kind: "urlencoded",
 		pairs: (body.rows ?? [])
@@ -149,9 +225,9 @@ export function buildExportModel(request, { collectionAuth = null } = {}) {
 	}
 
 	const method = String(request.method ?? "");
-	if (!METHODS.has(method)) fail("METHOD_UNSUPPORTED", `Tracer cannot generate code for the method "${method || "(missing)"}".`);
+	if (!METHOD.test(method)) fail("METHOD_UNSUPPORTED", `Tracer cannot generate code for the method "${method || "(missing)"}".`);
 
-	const url = String(request.urlTemplate ?? "").trim();
+	const url = fillPath(String(request.urlTemplate ?? "").trim(), request.pathVariables, warnings);
 	if (!url) fail("URL_MISSING", "Add a URL before generating code.");
 
 	const body = request.body ?? { mode: "none" };
@@ -203,17 +279,22 @@ export function buildExportModel(request, { collectionAuth = null } = {}) {
 	const auth = resolveAuth(request.auth, collectionAuth, fail);
 
 	const normalizedBody = BODY_MODES.has(body?.mode) ? normalizeBody(body) : { kind: "none" };
-	if (normalizedBody.kind !== "none" && !headers.some((header) => header.name.toLowerCase() === "content-type")) {
-		const contentType =
-			body.mode === "json"
-				? "application/json"
-				: body.mode === "text"
-					? String(body.contentType ?? "").trim() || "text/plain"
-					: URLENCODED_TYPE;
-		headers.push({ name: "Content-Type", value: contentType });
-	}
+	// Every client writes the multipart boundary itself, so its header stays out.
+	if (normalizedBody.kind === "formdata") {
+		const index = headers.findIndex((header) => header.name.toLowerCase() === "content-type");
+		if (index !== -1 && /^multipart\/form-data/i.test(headers[index].value.trim())) headers.splice(index, 1);
+	} else if (normalizedBody.kind !== "none" && !headers.some((header) => header.name.toLowerCase() === "content-type"))
+		headers.push({ name: "Content-Type", value: CONTENT_TYPES[body.mode](body) });
+	const files =
+		normalizedBody.kind === "file" ? [normalizedBody] : (normalizedBody.parts ?? []).filter((part) => part.file).map((part) => part.file);
+	if (files.length > 0)
+		warnings.push({
+			code: "LOCAL_FILE",
+			message: `Run the code in the folder that holds ${files.map((file) => `"${file.filename}"`).join(", ")}, or change the path.`,
+		});
 
-	const basicAuth = expandAuth(auth, headers, queryPairs, existingQueryNames(url), fail);
+	const credentials = expandAuth(auth, headers, queryPairs, existingQueryNames(url), fail, warnings);
+	const digest = auth.mode === "digest";
 
 	return {
 		ok: errors.length === 0,
@@ -222,7 +303,8 @@ export function buildExportModel(request, { collectionAuth = null } = {}) {
 			url: appendQuery(url, queryPairs),
 			headers,
 			body: normalizedBody,
-			basicAuth,
+			basicAuth: digest ? null : credentials,
+			digestAuth: digest ? credentials : null,
 		},
 		errors,
 		warnings,

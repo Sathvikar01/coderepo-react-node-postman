@@ -10,7 +10,8 @@
 // The parser never executes shell input. It fails closed on file access, shell
 // substitution, and options whose HTTP effect it cannot represent.
 
-const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+// Mirrors isRequestMethod in backend/src/shared/utils/request-model.js.
+const METHOD = /^(?!(?:CONNECT|TRACE|TRACK)$)[A-Z][A-Z0-9_-]{0,31}$/;
 const DEFAULT_TIMEOUT_MS = 15000;
 const MIN_TIMEOUT_MS = 100;
 const MAX_TIMEOUT_MS = 30000;
@@ -46,6 +47,10 @@ const VALUE_OPTIONS = new Map([
 	["--data-binary", "dataBinary"],
 	["--data-raw", "dataRaw"],
 	["--json", "json"],
+	["--data-urlencode", "dataUrlencode"],
+	["-F", "form"],
+	["--form", "form"],
+	["--form-string", "formString"],
 	["-u", "user"],
 	["--user", "user"],
 	["--oauth2-bearer", "oauthBearer"],
@@ -83,15 +88,12 @@ const BEHAVIOR_FLAGS = new Map([
 	["-I", "head"],
 	["--head", "head"],
 	["--basic", "basic"],
+	["--digest", "digest"],
 ]);
 
 // Options that change the request. Tracer cannot represent them, so importing
 // would silently send something different from what was pasted.
 const UNSUPPORTED_OPTIONS = new Map([
-	["--data-urlencode", "body"],
-	["-F", "body"],
-	["--form", "body"],
-	["--form-string", "body"],
 	["-T", "body"],
 	["--upload-file", "body"],
 	["--url-query", "query"],
@@ -151,7 +153,6 @@ const UNSUPPORTED_OPTIONS = new Map([
 	["--doh-url", "network"],
 	["--local-port", "network"],
 	["--engine", "network"],
-	["--digest", "auth"],
 	["--ntlm", "auth"],
 	["--negotiate", "auth"],
 	["--anyauth", "auth"],
@@ -478,6 +479,34 @@ function isValidJson(text) {
 	}
 }
 
+const baseName = (path) => path.replaceAll("\\", "/").split("/").pop();
+
+// Reads one --form value: `name=text` or `name=@path;type=text/csv;filename=x`.
+// The page cannot read a local path, so a file row keeps only the name.
+function parseFormPart(raw, literal) {
+	const separator = raw.indexOf("=");
+	if (separator < 1) return null;
+	const key = raw.slice(0, separator);
+	const value = raw.slice(separator + 1);
+	if (literal) return { key, value };
+	if (value.startsWith("<")) return { key, reads: value.slice(1) };
+	const source = value.startsWith("@") ? value.slice(1) : value;
+	const quoted = /^"((?:[^"\\]|\\.)*)"/.exec(source);
+	const content = quoted ? quoted[1].replace(/\\(["\\])/g, "$1") : source.split(/;(?=\s*(?:type|filename|headers|encoder)=)/i)[0];
+	if (!value.startsWith("@")) return { key, value: content };
+	const filename = /;\s*filename="?([^";]+)/i.exec(source)?.[1];
+	return { key, value: "", type: "file", file: null, filename: filename ?? baseName(content) };
+}
+
+// Reads one --data-urlencode value: `text`, `=text` or `name=text`.
+function parseEncodedPart(raw) {
+	const separator = raw.indexOf("=");
+	if (separator === -1) return raw.includes("@") ? null : { key: "", value: raw };
+	return { key: raw.slice(0, separator), value: raw.slice(separator + 1) };
+}
+
+const encodedPair = ({ key, value }) => `${key ? `${key}=` : ""}${encodeURIComponent(value)}`;
+
 function appendToUrl(url, data) {
 	if (!data) return url;
 	const hashIndex = url.indexOf("#");
@@ -532,6 +561,11 @@ export function parseCurl(text) {
 		urls: [],
 		headers: [],
 		data: "",
+		encoded: [],
+		plainData: false,
+		form: [],
+		binaryFile: null,
+		digest: false,
 		jsonFlag: false,
 		user: null,
 		oauthBearer: null,
@@ -596,6 +630,8 @@ export function parseCurl(text) {
 					});
 				const behavior = BEHAVIOR_FLAGS.get(option.name);
 				if (behavior === "get") state.requestGet = true;
+				if (behavior === "digest") state.digest = true;
+				if (behavior === "basic") state.digest = false;
 				if (behavior === "head") state.headOnly = true;
 				continue;
 			}
@@ -626,16 +662,42 @@ export function parseCurl(text) {
 			if (kind === "method") state.method = resolved.toUpperCase();
 			else if (kind === "header") state.headers.push(resolved);
 			else if (kind === "data" || kind === "dataBinary" || kind === "dataRaw" || kind === "json") {
+				if (kind === "dataBinary" && resolved.startsWith("@") && resolved !== "@-") {
+					state.binaryFile = baseName(resolved.slice(1));
+					continue;
+				}
 				if (kind !== "dataRaw" && resolved.startsWith("@"))
 					return fail({
 						code: "FILE_READ",
 						option: option.name,
-						message: `${option.name} reads the file "${resolved}". File uploads are not supported; inline the content instead.`,
+						message: `${option.name} reads the file "${resolved}". Tracer cannot read it from here; paste the content instead.`,
 					});
+				state.plainData = true;
 				if (kind === "json") {
 					state.jsonFlag = true;
 					state.data += resolved;
 				} else state.data += `${state.data ? "&" : ""}${resolved}`;
+			} else if (kind === "dataUrlencode") {
+				const part = parseEncodedPart(resolved);
+				if (!part || (part.key.includes("@") && !part.key.includes("=")))
+					return fail({
+						code: "FILE_READ",
+						option: option.name,
+						message: `${option.name} reads the file in "${resolved}". Tracer cannot read it from here; paste the content instead.`,
+					});
+				state.encoded.push(part);
+				state.data += `${state.data ? "&" : ""}${encodedPair(part)}`;
+			} else if (kind === "form" || kind === "formString") {
+				const part = parseFormPart(resolved, kind === "formString");
+				if (!part || part.reads !== undefined)
+					return fail({
+						code: part ? "FILE_READ" : "INVALID_OPTION",
+						option: option.name,
+						message: part
+							? `${option.name} reads the text file "${part.reads}". Tracer cannot read it from here; paste the content instead.`
+							: `${option.name} needs a value in the form name=content.`,
+					});
+				state.form.push(part);
 			} else if (kind === "user") state.user = resolved;
 			else if (kind === "oauthBearer") state.oauthBearer = resolved;
 			else if (kind === "userAgent") state.headers.push(`User-Agent: ${resolved}`);
@@ -690,11 +752,15 @@ export function parseCurl(text) {
 			message: `The command mixes --head with -X ${state.method}. Tracer cannot fetch headers with a different method; pick one.`,
 		});
 
-	const method = state.method ?? (state.headOnly ? "HEAD" : state.data && !state.requestGet ? "POST" : "GET");
-	if (!METHODS.includes(method))
+	const bodySources = [state.data !== "", state.form.length > 0, state.binaryFile !== null].filter(Boolean).length;
+	if (bodySources > 1)
+		return fail({ code: "AMBIGUOUS_BODY", message: "The command mixes form parts, a file and data options. Use only one kind of body." });
+	const hasBody = bodySources === 1;
+	const method = state.method ?? (state.headOnly ? "HEAD" : hasBody && !state.requestGet ? "POST" : "GET");
+	if (!METHOD.test(method))
 		return fail({
 			code: "METHOD_INVALID",
-			message: `Tracer supports ${METHODS.join(", ")}; this command asks for ${method}.`,
+			message: `Tracer cannot send the method ${method}. Use letters, digits, "-" or "_"; CONNECT, TRACE and TRACK are blocked.`,
 		});
 
 	const headers = [];
@@ -759,7 +825,8 @@ export function parseCurl(text) {
 		if (!findHeader("accept")) headers.push({ key: "Accept", value: "application/json" });
 	}
 
-	if (data && (method === "GET" || method === "HEAD"))
+	const carriesBody = data !== "" || state.form.length > 0 || state.binaryFile !== null;
+	if (carriesBody && (method === "GET" || method === "HEAD"))
 		return fail({
 			code: "METHOD_BODY_CONFLICT",
 			message: `${method} requests cannot carry a body in Tracer. cURL would send one; use a different method or drop the data options.`,
@@ -767,7 +834,16 @@ export function parseCurl(text) {
 
 	const wantsJson = state.jsonFlag || JSON_CONTENT_TYPE.test(explicitContentType?.value ?? "");
 	let body = { mode: "none" };
-	if (data && wantsJson && isValidJson(data)) body = { mode: "json", text: data };
+	if (state.form.length > 0) {
+		body = { mode: "formdata", rows: state.form.map(({ filename: _, ...part }) => ({ type: "text", ...part })) };
+		const index = headers.findIndex((header) => header.key.toLowerCase() === "content-type" && /^multipart\/form-data/i.test(header.value));
+		if (index !== -1) headers.splice(index, 1);
+	} else if (state.binaryFile !== null) body = { mode: "binary", file: null };
+	const fileNames = state.binaryFile !== null ? [state.binaryFile] : state.form.filter((part) => part.type === "file").map((part) => part.filename);
+	for (const name of fileNames) warn("FILE_CHOOSE", `Choose the file "${name}" in the Body section. A command holds only its path.`);
+	const onlyEncoded = state.encoded.length > 0 && !state.plainData && state.encoded.every((part) => part.key);
+	if (data && onlyEncoded && !explicitContentType) body = { mode: "urlencoded", rows: state.encoded };
+	else if (data && wantsJson && isValidJson(data)) body = { mode: "json", text: data };
 	else if (data) {
 		body = {
 			mode: "text",
@@ -793,6 +869,9 @@ export function parseCurl(text) {
 		if (separator === -1)
 			warn("AUTH_PASSWORD_EMPTY", "curl would prompt for a password; the imported basic credentials have an empty password.");
 	}
+
+	if (authOverride && state.digest) authOverride.mode = "digest";
+	if (state.digest && !authOverride) warn("AUTH_USER_MISSING", "--digest has no --user, so the request is imported without credentials.", "--digest");
 
 	return {
 		ok: true,

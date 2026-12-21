@@ -9,6 +9,16 @@ import { createDraftTab } from "../workspace/workspace-reducer.js";
 
 const DEFAULT_TIMEOUT_MS = 15000;
 
+const OAUTH2_TEXT_FIELDS = [
+	"authorizationUrlTemplate",
+	"tokenUrlTemplate",
+	"clientIdTemplate",
+	"clientSecretTemplate",
+	"usernameTemplate",
+	"passwordTemplate",
+	"scopeTemplate",
+];
+
 const withId = (row) => ({
 	id: crypto.randomUUID(),
 	key: String(row?.key ?? ""),
@@ -20,6 +30,23 @@ function normalizeBody(body) {
 	if (body?.mode === "urlencoded") return { mode: "urlencoded", rows: (body.rows ?? []).map(withId) };
 	if (body?.mode === "json") return { mode: "json", text: String(body.text ?? "") };
 	if (body?.mode === "text") return { mode: "text", text: String(body.text ?? ""), contentType: body.contentType ?? "text/plain" };
+	if (body?.mode === "formdata")
+		return {
+			mode: "formdata",
+			rows: (body.rows ?? []).map((row) => ({
+				...withId(row),
+				type: row?.type === "file" ? "file" : "text",
+				...(row?.type === "file" ? { file: row.file ?? null } : {}),
+			})),
+		};
+	if (body?.mode === "binary") return { mode: "binary", file: body.file ?? null };
+	if (body?.mode === "graphql")
+		return {
+			mode: "graphql",
+			query: String(body.query ?? ""),
+			variables: String(body.variables ?? ""),
+			operationName: String(body.operationName ?? ""),
+		};
 	return { mode: "none" };
 }
 
@@ -31,9 +58,16 @@ function normalizeAuth(auth) {
 	if (!auth) return { mode: "none" };
 	if (auth.mode === "inherit" || auth.mode === "none") return { mode: auth.mode };
 	if (auth.mode === "bearer") return { mode: "bearer", tokenTemplate: String(auth.tokenTemplate ?? "") };
-	if (auth.mode === "basic")
+	if (auth.mode === "oauth2")
 		return {
-			mode: "basic",
+			mode: "oauth2",
+			grant: auth.grant ?? "client_credentials",
+			...Object.fromEntries(OAUTH2_TEXT_FIELDS.map((field) => [field, String(auth[field] ?? "")])),
+			clientAuth: auth.clientAuth === "body" ? "body" : "header",
+		};
+	if (auth.mode === "basic" || auth.mode === "digest")
+		return {
+			mode: auth.mode,
 			usernameTemplate: String(auth.usernameTemplate ?? ""),
 			passwordTemplate: String(auth.passwordTemplate ?? ""),
 		};
@@ -56,6 +90,7 @@ export function importedRequestDefinition(request) {
 		method: request?.method ?? "GET",
 		urlTemplate: String(request?.urlTemplate ?? ""),
 		query: (request?.query ?? []).map(withId),
+		...(request?.pathVariables?.length ? { pathVariables: request.pathVariables.map(withId) } : {}),
 		headers: (request?.headers ?? []).map(withId),
 		body: normalizeBody(request?.body),
 		auth: normalizeAuth(request?.auth),
