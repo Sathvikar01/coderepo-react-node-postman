@@ -174,6 +174,13 @@ describe("query and headers", () => {
 		expect(snippet.errors[0].code).toBe("HEADER_INVALID");
 	});
 
+	test("a header name with a variable reference stays a placeholder", () => {
+		const snippet = generateSnippet(makeRequest({ headers: [row("X-{{tenant}}", "on")] }), "curl");
+		expect(snippet.ok).toBe(true);
+		expect(snippet.code).toContain("X-{{tenant}}: on");
+		expect(generateSnippet(makeRequest({ headers: [row("X {{tenant}}", "on")] }), "curl").ok).toBe(false);
+	});
+
 	test("a header value with a line break fails clearly", () => {
 		const snippet = generateSnippet(makeRequest({ headers: [row("X-Tag", "one\ntwo")] }), "curl");
 		expect(snippet.ok).toBe(false);

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { MENU_GAP, MENU_SIDE_GAP, menuPlacement } from "../components/menu-placement.js";
+import { exitDetached } from "../motion/motion.js";
 
 const cx = (...parts) => parts.filter(Boolean).join(" ");
 const enabledItems = (menu) => [...(menu?.querySelectorAll('[role="menuitem"]:not(:disabled)') ?? [])];
@@ -48,6 +49,24 @@ export function Menu({
 	const triggerReference = useRef(null);
 	const menuReference = useRef(null);
 	const pendingFocus = useRef(null);
+	const lastMenu = useRef(null);
+	const setMenu = (node) => {
+		menuReference.current = node;
+		if (node) lastMenu.current = node;
+	};
+
+	// React has removed the menu by now; play its exit on the detached node.
+	useLayoutEffect(() => {
+		const node = lastMenu.current;
+		if (open || !node) return;
+		lastMenu.current = null;
+		const side = node.dataset.side ?? "bottom";
+		const shift = { bottom: "translateY(-3px)", top: "translateY(3px)", right: "translateX(-3px)", left: "translateX(3px)" }[side];
+		exitDetached(node, anchorReference.current?.closest("dialog[open]"), [
+			{ opacity: 1, transform: "none" },
+			{ opacity: 0, transform: `${shift} scale(0.98)` },
+		]);
+	}, [open]);
 
 	const close = ({ restoreFocus = false } = {}) => {
 		setOpen(false);
@@ -154,7 +173,15 @@ export function Menu({
 				)}
 			</button>
 			{open && (
-				<div aria-label={label} className="menu" ref={menuReference} role="menu" style={fixedStyle(placement, rect)} onKeyDown={moveFocus}>
+				<div
+						aria-label={label}
+						className="menu"
+						data-side={placement?.side ?? side}
+						ref={setMenu}
+						role="menu"
+						style={fixedStyle(placement, rect)}
+						onKeyDown={moveFocus}
+					>
 					{items.filter(Boolean).map((item, index) =>
 						item.separator ? (
 							<div className="menu__separator" key={`separator-${index}`} role="separator" />

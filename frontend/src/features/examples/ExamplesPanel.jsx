@@ -114,8 +114,11 @@ export function ExamplesPanel({ onChanged, onCreate, onCopyMockUrl, onDelete, on
 											onClick={() => onEdit(example)}
 										>
 											<MethodTag className="examples__method" method={summary.method} />
-											<span className="navrow__title">
-												{example.name || "Untitled example"}
+											<span className="examples__text">
+												<span className="navrow__title">{example.name || "Untitled example"}</span>
+												<span className="examples__info">
+													{summary.rules} {summary.rules === 1 ? "rule" : "rules"} · {summary.source}
+												</span>
 											</span>
 											<span className="navrow__meta examples__meta">
 												<StatusCode status={summary.status || null} />

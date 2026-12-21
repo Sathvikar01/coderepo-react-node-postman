@@ -261,6 +261,24 @@
 	text-decoration-color: var(--ink-faint);
 }
 
+.kv__actions {
+	display: flex;
+	align-items: center;
+}
+
+/* Fine pointers see the move button on row hover or focus; touch always sees it. */
+@media (hover: hover) and (pointer: fine) {
+	.kv__move {
+		opacity: 0;
+		transition: opacity var(--dur-fast) ease;
+	}
+
+	.kv__row:hover .kv__move,
+	.kv__row:focus-within .kv__move {
+		opacity: 1;
+	}
+}
+
 .kv__empty {
 	color: var(--ink-soft);
 	font-size: var(--text-sm);
@@ -287,7 +305,7 @@
 
 	.kv__row {
 		grid-template-areas:
-			"check key remove"
+			"check key actions"
 			". value .";
 		grid-template-columns: 24px minmax(0, 1fr) max-content;
 		padding: var(--space-1) 0;
@@ -305,8 +323,8 @@
 		grid-area: value;
 	}
 
-	.kv__remove {
-		grid-area: remove;
+	.kv__actions {
+		grid-area: actions;
 	}
 
 	.kv__tip {

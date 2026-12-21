@@ -1,37 +1,47 @@
+import { Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
+import { TracerMark } from "../../shared/components/TracerBrand.jsx";
 import { Button, Field, TextInput } from "../../shared/ui/index.js";
-import { PRODUCT_TAGLINE } from "../product/product-content.js";
 
-// The seeded local-evaluation account. The previous sign-in screen showed these
-// values; they exist only in the local seed data, never in a real deployment.
+// The seeded local-evaluation account. These values exist only in the local
+// seed data, never in a real deployment.
 const DEMO_ACCOUNT = { name: "Alex Morgan", email: "alex.morgan@example.test", password: "password123" };
 
-const TRACE_NODES = [
-	{ id: "request", label: "Request", y: 24 },
-	{ id: "response", label: "Response", y: 96 },
-	{ id: "verdict", label: "Verdict", y: 168 },
-];
+const HERO_IMAGE = "/auth/sign-in-hero.webp";
 
-/** The signature mark: one ink line through Request, Response and Verdict. */
-function TraceMark() {
+/** Password input with a show/hide control. Field passes id and aria props through. */
+function PasswordInput({ disabled, ...rest }) {
+	const [visible, setVisible] = useState(false);
 	return (
-		<svg aria-hidden="true" className="auth__trace" focusable="false" height="192" viewBox="0 0 160 192" width="160">
-			<line className="auth__trace-line" x1="12" x2="12" y1="24" y2="168" />
-			{TRACE_NODES.map((node) => (
-				<g key={node.id}>
-					<circle className={node.id === "verdict" ? "auth__trace-node auth__trace-node--end" : "auth__trace-node"} cx="12" cy={node.y} r="5" />
-					<text className="auth__trace-label" dominantBaseline="middle" x="32" y={node.y}>
-						{node.label}
-					</text>
-				</g>
-			))}
-		</svg>
+		<span className="auth__password">
+			<TextInput {...rest} disabled={disabled} type={visible ? "text" : "password"} />
+			<button
+				aria-label={visible ? "Hide password" : "Show password"}
+				aria-pressed={visible}
+				className="auth__reveal"
+				disabled={disabled}
+				type="button"
+				onClick={() => setVisible((value) => !value)}
+			>
+				{visible ? <EyeOff aria-hidden="true" size={18} /> : <Eye aria-hidden="true" size={18} />}
+			</button>
+		</span>
+	);
+}
+
+function Brand() {
+	return (
+		<span className="auth__brand" translate="no">
+			<TracerMark size={28} />
+			<span>Tracer</span>
+		</span>
 	);
 }
 
 export function WorkspaceLogin({ error = "", loading = false, onLogin = () => {} }) {
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
+	const [imageReady, setImageReady] = useState(false);
 
 	const submit = (event) => {
 		event.preventDefault();
@@ -45,58 +55,93 @@ export function WorkspaceLogin({ error = "", loading = false, onLogin = () => {}
 	};
 
 	return (
-		<main className="auth">
-			<section aria-label="About Tracer" className="auth__intro">
-				<p className="auth__name">Tracer</p>
-				<p className="auth__tagline">{PRODUCT_TAGLINE}</p>
-				<TraceMark />
+		<main className="auth" data-theme="light">
+			<section aria-label="About Tracer" className="auth__visual">
+				<figure className="auth__frame" data-ready={imageReady}>
+					<img
+						alt=""
+						className="auth__image"
+						decoding="async"
+						fetchPriority="high"
+						height="2000"
+						src={HERO_IMAGE}
+						width="1600"
+						onError={(event) => {
+							event.currentTarget.hidden = true;
+						}}
+						onLoad={() => setImageReady(true)}
+					/>
+					<div className="auth__overlay">
+						<Brand />
+						<div className="auth__pitch">
+							<p className="auth__headline">Know an API change is safe before it ships.</p>
+							<p className="auth__lede">Send the request, compare the response, and keep the verdict as proof.</p>
+						</div>
+					</div>
+				</figure>
 			</section>
 
 			<section aria-labelledby="auth-title" className="auth__panel" data-testid="sign-in">
-				<form className="auth__form" onSubmit={submit}>
-					<h1 className="auth__title" id="auth-title">
-						Sign in
-					</h1>
-					<Field id="workspace-email" label="Email">
-						<TextInput
-							autoComplete="username"
-							disabled={loading}
-							inputMode="email"
-							name="email"
-							required
-							type="email"
-							value={email}
-							onChange={(event) => setEmail(event.target.value)}
-						/>
-					</Field>
-					<Field id="workspace-password" label="Password">
-						<TextInput
-							autoComplete="current-password"
-							disabled={loading}
-							name="password"
-							required
-							type="password"
-							value={password}
-							onChange={(event) => setPassword(event.target.value)}
-						/>
-					</Field>
-					<div className="auth__actions" data-testid="sign-in-actions">
-						<Button className="auth__submit" pending={loading} size="lg" type="submit" variant="primary">
-							{loading ? "Signing in" : "Sign in"}
-						</Button>
-					</div>
-					{error && (
-						<p className="auth__error" role="alert">
-							{error}
-						</p>
-					)}
-				</form>
+				<div className="auth__column">
+					<header className="auth__header">
+						<h1 className="auth__title" id="auth-title">
+							Sign in to Tracer
+						</h1>
+						<p className="auth__subtitle">Use the email and password for your workspace.</p>
+					</header>
 
-				<div className="auth__demo">
-					<p className="auth__demo-text">Local evaluation build with a seeded demo account.</p>
-					<Button disabled={loading} size="sm" variant="ghost" onClick={signInWithDemo}>
-						Sign in as {DEMO_ACCOUNT.name}
-					</Button>
+					<form className="auth__form" onSubmit={submit}>
+						<Field id="workspace-email" label="Email">
+							<TextInput
+								autoComplete="username"
+								disabled={loading}
+								inputMode="email"
+								name="email"
+								placeholder="you@company.com"
+								required
+								size="lg"
+								spellCheck={false}
+								type="email"
+								value={email}
+								onChange={(event) => setEmail(event.target.value)}
+							/>
+						</Field>
+						<Field id="workspace-password" label="Password">
+							<PasswordInput
+								autoComplete="current-password"
+								disabled={loading}
+								name="password"
+								required
+								size="lg"
+								value={password}
+								onChange={(event) => setPassword(event.target.value)}
+							/>
+						</Field>
+						{error && (
+							<p className="auth__error" role="alert">
+								{error}
+							</p>
+						)}
+						<div className="auth__actions" data-testid="sign-in-actions">
+							<Button className="auth__submit" pending={loading} size="lg" type="submit" variant="primary">
+								{loading ? "Signing in" : "Sign in"}
+							</Button>
+						</div>
+					</form>
+
+					<div className="auth__divider" role="presentation">
+						<span>or</span>
+					</div>
+
+					<div className="auth__demo">
+						<Button className="auth__demo-button" disabled={loading} size="lg" variant="secondary" onClick={signInWithDemo}>
+							Open the demo workspace
+						</Button>
+						<p className="auth__demo-text">
+							Signs in as {DEMO_ACCOUNT.name} with seeded sample data. Nothing leaves this machine. Or type{" "}
+							<code>{DEMO_ACCOUNT.email}</code> with <code>{DEMO_ACCOUNT.password}</code>.
+						</p>
+					</div>
 				</div>
 			</section>
 		</main>

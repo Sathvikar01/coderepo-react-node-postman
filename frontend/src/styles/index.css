@@ -28,3 +28,4 @@
 @import "../features/auth/auth.css";
 @import "../features/profiles/profiles.css";
 @import "../features/workspace/workspace.css";
+@import "./motion.css";

@@ -170,7 +170,8 @@ export function buildExportModel(request, { collectionAuth = null } = {}) {
 			fail("HEADER_INVALID", "An enabled header row has no name. Add one or turn the row off.");
 			continue;
 		}
-		if (!TOKEN.test(name)) {
+		// {{var}} references stay as placeholders; the executor resolves them in header names.
+		if (!TOKEN.test(name.replace(/\{\{[^{}]+\}\}/g, "x"))) {
 			fail("HEADER_INVALID", `"${name}" is not a valid HTTP header name.`);
 			continue;
 		}

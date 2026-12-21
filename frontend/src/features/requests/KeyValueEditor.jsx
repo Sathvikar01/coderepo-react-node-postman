@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
-import { Plus, X } from "lucide-react";
+import { ChevronUp, Plus, X } from "lucide-react";
 import { Button, IconButton } from "../../shared/ui/index.js";
+
+const REORDER_KEYS = "Alt+ArrowUp Alt+ArrowDown";
 
 const newRow = (patch = {}) => ({ id: crypto.randomUUID(), key: "", value: "", enabled: true, ...patch });
 
@@ -21,6 +23,7 @@ function parseBulk(text) {
  * Dense key/value table for params, headers and form fields.
  * Keyboard: Enter in a value adds a row below, Alt+Arrow keys reorder, pasting
  * several "Key: value" lines into a key cell adds one row per line.
+ * Pointer and touch: each row has a "Move row up" button (same action as Alt+ArrowUp).
  */
 export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "Key", valuePlaceholder = "Value" }) {
 	const rootReference = useRef(null);
@@ -51,7 +54,8 @@ export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "K
 		if (target < 0 || target >= rows.length) return;
 		const next = [...rows];
 		[next[index], next[target]] = [next[target], next[index]];
-		focusTarget.current = { id: rows[index].id, field };
+		// Focus follows the moved row. The move button is disabled on the first row, so focus goes to its key there.
+		focusTarget.current = { id: rows[index].id, field: field === "move" && target === 0 ? "key" : field };
 		onChange(next);
 	};
 	const rowKeys = (index, field) => (event) => {
@@ -100,6 +104,7 @@ export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "K
 									type="text"
 									value={row.key}
 									onChange={(event) => update(row.id, { key: event.target.value })}
+									aria-keyshortcuts={REORDER_KEYS}
 									onKeyDown={rowKeys(index, "key")}
 									onPaste={(event) => {
 										if (row.key || row.value) return;
@@ -123,9 +128,22 @@ export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "K
 									type="text"
 									value={row.value}
 									onChange={(event) => update(row.id, { value: event.target.value })}
+									aria-keyshortcuts={REORDER_KEYS}
 									onKeyDown={rowKeys(index, "value")}
 								/>
-								<IconButton className="kv__remove" icon={X} label={`Remove ${name}`} size="sm" onClick={() => remove(index)} />
+								<span className="kv__actions">
+									<IconButton
+										className="kv__move"
+										data-field="move"
+										data-row={row.id}
+										disabled={index === 0}
+										icon={ChevronUp}
+										label="Move row up"
+										size="sm"
+										onClick={() => move(index, -1, "move")}
+									/>
+									<IconButton className="kv__remove" icon={X} label={`Remove ${name}`} size="sm" onClick={() => remove(index)} />
+								</span>
 							</div>
 						);
 					})}
@@ -135,7 +153,12 @@ export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "K
 				<Button icon={Plus} size="sm" variant="ghost" onClick={() => insertAfter(rows.length - 1)}>
 					Add row
 				</Button>
-				{rows.length > 0 && <span className="kv__tip">Enter adds a row. Paste several lines to add many.</span>}
+				{rows.length > 0 && (
+					<span className="kv__tip">
+						Enter adds a row. <kbd className="kbd">Alt</kbd>+<kbd className="kbd">↑</kbd>/<kbd className="kbd">↓</kbd> moves it. Paste several lines to add
+						many.
+					</span>
+				)}
 			</div>
 		</div>
 	);

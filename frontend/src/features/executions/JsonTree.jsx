@@ -59,17 +59,26 @@ function onToggleKeyDown(event, expanded, setExpanded) {
 	toggles[target]?.focus();
 }
 
-function JsonNode({ name, label = null, value, depth, openDepth, last }) {
+function JsonNode({ name, index = null, label = null, value, depth, openDepth, last }) {
 	const [expanded, setExpanded] = useState(depth < openDepth);
 	const isArray = Array.isArray(value);
 	const isObject = Boolean(value) && typeof value === "object" && !isArray && !isNumberLiteral(value);
 	const comma = last ? null : <span className="jtree__punct">,</span>;
-	const keyLabel = name !== null && (
-		<>
-			<span className="jtree__key">{name}</span>
-			<span className="jtree__punct">: </span>
-		</>
-	);
+	// Object members show their key; array items show their index as a muted key.
+	const keyLabel =
+		name !== null ? (
+			<>
+				<span className="jtree__key">{name}</span>
+				<span className="jtree__punct">: </span>
+			</>
+		) : (
+			index !== null && (
+				<>
+					<span className="jtree__index">{index}</span>
+					<span className="jtree__punct">: </span>
+				</>
+			)
+		);
 	if (!isArray && !isObject) {
 		return (
 			<div className="jtree__row" style={{ "--depth": depth }}>
@@ -106,13 +115,13 @@ function JsonNode({ name, label = null, value, depth, openDepth, last }) {
 				<span className="jtree__line">
 					{keyLabel}
 					<span className="jtree__punct">{open}</span>
+					{entries.length > 0 && (
+						<span className="jtree__summary">
+							{entries.length} {noun}
+						</span>
+					)}
 					{(!expanded || entries.length === 0) && (
 						<>
-							{entries.length > 0 && (
-								<span className="jtree__summary">
-									{entries.length} {noun}
-								</span>
-							)}
 							<span className="jtree__punct">{close}</span>
 							{comma}
 						</>
@@ -124,6 +133,7 @@ function JsonNode({ name, label = null, value, depth, openDepth, last }) {
 					{entries.map(([key, item], index) => (
 						<JsonNode
 							depth={depth + 1}
+							index={isArray ? key : null}
 							key={String(key)}
 							label={isArray ? `item ${key}` : null}
 							last={index === entries.length - 1}

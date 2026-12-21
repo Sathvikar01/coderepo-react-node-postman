@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { WorkspaceLogin } from "./features/auth/WorkspaceLogin.jsx";
 import { authApi } from "./features/auth/auth.api.js";
 import { CollectionsSidebar } from "./features/collections/CollectionsSidebar.jsx";
@@ -96,6 +97,8 @@ import {
 } from "./shared/api/client.js";
 import { OUTCOME_LABELS } from "./shared/utils/format.js";
 import { applyTheme, readTheme } from "./shared/utils/theme.js";
+import { crossFade, revealTheme, themeOrigin } from "./shared/motion/motion.js";
+import { useSlidingIndicator } from "./shared/motion/useSlidingIndicator.js";
 import {
 	createDraftTab,
 	createInitialState,
@@ -132,6 +135,20 @@ const RAIL_PANELS = [
 	{ id: "reviews", label: "Reviews", icon: ClipboardCheck },
 ];
 
+const RAIL_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
+
+/** Roving focus between rail buttons. Moves focus only; Enter or click opens the panel. */
+function moveRailFocus(event) {
+	if (!RAIL_KEYS.has(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+	const items = [...event.currentTarget.querySelectorAll("button.rail__item")];
+	const index = items.indexOf(event.target.closest?.("button.rail__item"));
+	if (index === -1 || items.length === 0) return;
+	const last = items.length - 1;
+	const next = { ArrowUp: index === 0 ? last : index - 1, ArrowDown: index === last ? 0 : index + 1, Home: 0, End: last }[event.key];
+	event.preventDefault();
+	items[next].focus();
+}
+
 // App toasts use success | warning | error | info; the UI tones are ok | warn | fail | info.
 const TOAST_TONES = {
 	success: { name: "ok", icon: CheckCircle2 },
@@ -153,6 +170,7 @@ function BootScreen() {
 export default function App() {
 	const [state, dispatch] = useReducer(workspaceReducer, undefined, createInitialState);
 	const [theme, setTheme] = useState(readTheme);
+	const railSlider = useSlidingIndicator('.rail__item[aria-current="true"]', { axis: "y" });
 	const [bootstrapping, setBootstrapping] = useState(true);
 	const [account, setAccount] = useState(null);
 	const [profiles, setProfiles] = useState(null);
@@ -238,7 +256,13 @@ export default function App() {
 		setToasts((current) => [...current, { id, message, tone }]);
 		const timer = setTimeout(() => {
 			toastTimers.current.delete(timer);
-			setToasts((current) => current.filter((item) => item.id !== id));
+			// Mark the toast as leaving first, so it can slide out before removal.
+			setToasts((current) => current.map((item) => (item.id === id ? { ...item, leaving: true } : item)));
+			const removal = setTimeout(() => {
+				toastTimers.current.delete(removal);
+				setToasts((current) => current.filter((item) => item.id !== id));
+			}, 240);
+			toastTimers.current.add(removal);
 		}, 5200);
 		toastTimers.current.add(timer);
 	}, []);
@@ -394,7 +418,7 @@ export default function App() {
 		try {
 			const result = await authApi.login(email, password);
 			setSessionToken(result.token);
-			setAccount(result.account);
+			crossFade(() => flushSync(() => setAccount(result.account)));
 			setProfiles(await profileApi.list());
 		} catch (error) {
 			setAuthError(error.message);
@@ -409,7 +433,7 @@ export default function App() {
 			const result = await authApi.switchProfile(selected._id);
 			setProfileToken(result.token);
 			setStoredProfileId(result.profile._id);
-			setProfile(result.profile);
+			crossFade(() => flushSync(() => setProfile(result.profile)));
 			await loadWorkspace();
 		} catch (error) {
 			setAuthError(error.message);
@@ -441,7 +465,7 @@ export default function App() {
 		setMockMeta(null);
 	}, []);
 
-	const signOut = async () => {
+	const performSignOut = async () => {
 		try {
 			await authApi.logout();
 		} catch {
@@ -449,9 +473,23 @@ export default function App() {
 		}
 		releaseAllExecutions();
 		clearSession();
-		resetWorkspaceState();
-		setAccount(null);
-		setProfiles(null);
+		crossFade(() =>
+			flushSync(() => {
+				resetWorkspaceState();
+				setAccount(null);
+				setProfiles(null);
+			}),
+		);
+	};
+
+	// Signing out from the workspace discards open tabs, so unsaved drafts and
+	// active sends ask first, the same way a profile switch does.
+	const signOut = () => {
+		if (workspaceHasUnsettledWork(state.tabs)) {
+			openDialog({ kind: "sign-out" });
+			return;
+		}
+		performSignOut();
 	};
 
 	const performProfileSwitch = () => {
@@ -911,11 +949,11 @@ export default function App() {
 				<p className="awaiting__body">Send the request to see its status, timing, headers and body. Each send goes to History with secrets redacted.</p>
 				<p className="awaiting__keys">
 					<span>
-						<Kbd>Ctrl</Kbd>
+						<Kbd>{MOD_KEY}</Kbd>
 						<Kbd>Enter</Kbd> send
 					</span>
 					<span>
-						<Kbd>Ctrl</Kbd>
+						<Kbd>{MOD_KEY}</Kbd>
 						<Kbd>S</Kbd> save
 					</span>
 				</p>
@@ -1184,7 +1222,9 @@ export default function App() {
 	// recorded request in a new one when the workspace is empty.
 	const showInWorkspace = (result, request) => {
 		if (activeTab) {
-			dispatch({ type: "draft/inspect", tabId: activeTab.id, result });
+			// The active tab may hold another request: label where this result came from.
+			const historySource = request ? `${request.method} ${request.urlTemplate}` : null;
+			dispatch({ type: "draft/inspect", tabId: activeTab.id, result: { ...result, fromHistory: true, historySource } });
 			return;
 		}
 		if (!request) {
@@ -1371,7 +1411,7 @@ export default function App() {
 			<ProfilePicker
 				error={authError}
 				loading={!profiles}
-				onLogout={signOut}
+				onLogout={performSignOut}
 				onRetry={async () => setProfiles(await profileApi.list())}
 				onSelect={chooseProfile}
 				profiles={profiles ?? []}
@@ -1391,7 +1431,9 @@ export default function App() {
 			setSidebarOpen(false);
 		},
 		async deleteCollection(collection) {
+			if (busy) return;
 			setBusy(true);
+			setDialogError("");
 			try {
 				await collectionApi.remove(collection._id, collection.revision);
 				setCollections((current) => current.filter((item) => item._id !== collection._id));
@@ -1467,6 +1509,10 @@ export default function App() {
 			dispatch({ type: "draft/close", tabId });
 			setDialog(null);
 		},
+		confirmSignOut() {
+			setDialog(null);
+			performSignOut();
+		},
 		confirmProfileSwitch() {
 			setDialog(null);
 			performProfileSwitch();
@@ -1477,7 +1523,9 @@ export default function App() {
 			if (pendingWorkspaceId) performWorkspaceSwitch(pendingWorkspaceId);
 		},
 		async clearHistory() {
+			if (busy) return;
 			setBusy(true);
+			setDialogError("");
 			try {
 				await historyApi.clear();
 				setHistoryRefresh((current) => current + 1);
@@ -1715,12 +1763,15 @@ export default function App() {
 		if (panel === sidebarTab && navOpen) closeNavigator();
 		else showPanel(panel);
 	};
-	const toggleTheme = () =>
-		setTheme((current) => {
-			const next = current === "dark" ? "light" : "dark";
-			savePreferences({ theme: next });
-			return next;
-		});
+	// The new theme grows as a circle from the click point (or the toggle).
+	const toggleTheme = (event) => {
+		const next = theme === "dark" ? "light" : "dark";
+		savePreferences({ theme: next });
+		revealTheme(() => {
+			applyTheme(next);
+			flushSync(() => setTheme(next));
+		}, themeOrigin(event));
+	};
 	const openProof = () => {
 		setProofSeed(null);
 		setProofOpen(true);
@@ -1747,6 +1798,15 @@ export default function App() {
 			hidden: environment._id === state.activeEnvironmentId,
 			run: () => changeEnvironment(environment._id),
 		})),
+		// Phones hide the header environment select; this is the way back to none.
+		{
+			id: "env-none",
+			group: "Workspace",
+			label: "Use no environment",
+			icon: Layers,
+			hidden: !state.activeEnvironmentId,
+			run: () => changeEnvironment(""),
+		},
 		{ id: "local-runtime", group: "Workspace", label: "Local runtime settings", icon: Server, keywords: "localhost", run: () => openDialog({ kind: "local-runtime" }) },
 		{ id: "change-safety", group: "Verify", label: "Verify a change", icon: ShieldCheck, keywords: "change safety rehearsal", run: () => setChangeSafetyOpen(true) },
 		{ id: "proof", group: "Verify", label: "Open verification proof", icon: FileCheck2, run: openProof },
@@ -1780,7 +1840,6 @@ export default function App() {
 				account={account}
 				activeEnvironmentId={state.activeEnvironmentId}
 				environments={environments}
-				localRuntime={localRuntime}
 				profile={profile}
 				theme={theme}
 				workspaceCommand={
@@ -1806,15 +1865,15 @@ export default function App() {
 				onOpenChangeSafety={() => setChangeSafetyOpen(true)}
 				onOpenCommand={() => setPaletteOpen(true)}
 				onOpenEnvironments={() => openDialog({ kind: "environments" })}
-				onOpenLocalRuntime={() => openDialog({ kind: "local-runtime" })}
 				onOpenProduct={(surfaceId) => setProductSurface(surfaceId || DEFAULT_PRODUCT_SURFACE)}
 				onOpenProof={openProof}
 				onSignOut={signOut}
 				onSwitchProfile={switchProfile}
 				onToggleTheme={toggleTheme}
 			/>
-			<nav aria-label="Workspace panels" className="rail" data-testid="rail">
-				<div className="rail__group">
+			<nav aria-label="Workspace panels" className="rail" data-testid="rail" onKeyDown={moveRailFocus}>
+				<div className="rail__group" ref={railSlider.containerRef}>
+					<span aria-hidden="true" className="rail__indicator" ref={railSlider.indicatorRef} />
 					{RAIL_PANELS.map((panel) => {
 						const Glyph = panel.icon;
 						const current = navOpen && sidebarTab === panel.id;
@@ -1881,7 +1940,7 @@ export default function App() {
 								kind: "delete-folder",
 								collection,
 								folder,
-								message: `Delete "${folder.name}"? Requests inside it will move to the collection root.`,
+								message: "Requests inside it will move to the collection root.",
 							})
 						}
 						onDeleteRequest={(collection, requestId) =>
@@ -2259,7 +2318,7 @@ export default function App() {
 					const tone = TOAST_TONES[item.tone] ?? TOAST_TONES.info;
 					const Glyph = tone.icon;
 					return (
-						<div className={`toast toast--${tone.name}`} data-testid="toast" data-tone={tone.name} key={item.id} role={tone.name === "fail" ? "alert" : undefined}>
+						<div className={`toast toast--${tone.name}`} data-leaving={item.leaving || undefined} data-testid="toast" data-tone={tone.name} key={item.id} role={tone.name === "fail" ? "alert" : undefined}>
 							<Glyph aria-hidden="true" size={16} strokeWidth={1.75} />
 							<span>{item.message}</span>
 						</div>

@@ -35,12 +35,15 @@ function failureGuide(result) {
 	switch (result.outcome) {
 		case "network_error":
 			return { tone: "fail", title: "Connection failed", next: "Check the URL, the host and your network, then send again." };
-		case "timeout":
+		case "timeout": {
+			// A timed-out send has no response; the limit lives on the recorded request.
+			const limitMs = result.response?.timeoutMs ?? result.timeoutMs ?? result.request?.settings?.timeoutMs;
 			return {
 				tone: "fail",
 				title: "The request timed out",
-				next: `The target did not answer within ${formatDuration(result.response?.timeoutMs ?? result.timeoutMs)}. Send again, or raise the request timeout.`,
+				next: `${Number.isFinite(limitMs) ? `The target did not answer within ${formatDuration(limitMs)}.` : "The target did not answer in time."} Send again, or raise the request timeout.`,
 			};
+		}
 		case "cancelled":
 			return { tone: "neutral", title: "Send cancelled", next: "You stopped this send. Send again to get a response." };
 		case "size_limit":
@@ -173,6 +176,8 @@ function setCookiesOf(headers = []) {
 	return headers
 		.filter((header) => header.name.toLowerCase() === "set-cookie")
 		.map((header, index) => {
+			// The server hides every Set-Cookie value; do not parse the marker as a cookie.
+			if (header.value === "[REDACTED]") return { key: index, name: "[REDACTED]", value: "[REDACTED]", attributes: [] };
 			const [pair = "", ...attributes] = String(header.value ?? "").split(";");
 			const split = pair.indexOf("=");
 			return {
@@ -311,7 +316,7 @@ export function ResponseViewer({ onCopyUrl, onInvestigate, result }) {
 	return (
 		<section aria-label="Response" className="resp" data-testid="response">
 			<header className="resp__bar" data-testid="response-toolbar">
-				<div className="resp__summary" data-testid="response-summary">
+				<div className="resp__summary" data-testid="response-summary" key={result.executionId ?? result.response?.receivedAt ?? "summary"}>
 					{response ? (
 						<span className="resp__status" data-testid="response-status">
 							<StatusCode status={status} text={response.statusText} />
@@ -355,6 +360,13 @@ export function ResponseViewer({ onCopyUrl, onInvestigate, result }) {
 				</div>
 			</header>
 
+			{result.fromHistory && (
+				<Notice className="resp__note" tone="info">
+					{result.historySource
+						? `From History: ${result.historySource}. Send to replace it with this tab's own result.`
+						: "From History. Send to replace it with this tab's own result."}
+				</Notice>
+			)}
 			{guide && (
 				<Notice className="resp__note" title={guide.title} tone={guide.tone}>
 					{errorMessage && <span className="resp__error">{errorMessage} </span>}

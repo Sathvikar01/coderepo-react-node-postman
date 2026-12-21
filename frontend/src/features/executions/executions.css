@@ -246,6 +246,10 @@
 	color: var(--code-key);
 }
 
+.jtree__index {
+	color: var(--ink-faint);
+}
+
 .jtree__string {
 	color: var(--code-string);
 }

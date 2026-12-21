@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { captureDialogExit } from "../motion/motion.js";
 import { popDialog, pushDialog } from "./dialog-stack.js";
 
 export function Modal({ children, className = "", label = "Tracer dialog", labelledBy, onClose }) {
@@ -8,6 +9,16 @@ export function Modal({ children, className = "", label = "Tracer dialog", label
 	useEffect(() => {
 		closeReference.current = onClose;
 	}, [onClose]);
+	useLayoutEffect(() => {
+		const dialog = reference.current;
+		return () => {
+			// Layout cleanup runs while the dialog is still in the DOM, so a picture
+			// of it can play the exit. StrictMode also runs this cleanup on mount;
+			// then the dialog stays connected and the picture is dropped.
+			const playExit = captureDialogExit(dialog);
+			if (playExit) queueMicrotask(() => !dialog.isConnected && playExit());
+		};
+	}, []);
 	useEffect(() => {
 		const dialog = reference.current;
 		// Capture the trigger once per dialog instance. This effect runs twice under

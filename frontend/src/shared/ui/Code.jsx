@@ -28,6 +28,8 @@ export function CopyButton({ text, label = "Copy", size = "md", onCopied = null,
 	useEffect(() => () => clearTimeout(timer.current), []);
 	return (
 		<IconButton
+			className="copy-btn"
+			data-copied={copied || undefined}
 			icon={copied ? Check : Copy}
 			label={copied ? "Copied" : label}
 			size={size}
@@ -75,9 +77,14 @@ export function ConfirmDialog({
 	onConfirm,
 	onCancel,
 }) {
+	// While the action runs, Escape, the backdrop and the header close button do
+	// nothing, so a failing action keeps the dialog open and shows its error.
+	const close = () => {
+		if (!pending) onCancel();
+	};
 	return (
-		<Dialog size="sm" onClose={onCancel}>
-			<DialogHeader title={title} />
+		<Dialog size="sm" onClose={close}>
+			<DialogHeader closeDisabled={pending} title={title} />
 			<DialogBody>
 				<div className="confirm__body">{children}</div>
 				{error && (
@@ -87,8 +94,11 @@ export function ConfirmDialog({
 				)}
 			</DialogBody>
 			<DialogFooter>
-				<Button onClick={onCancel}>{cancelLabel}</Button>
-				<Button autoFocus pending={pending} variant={tone === "danger" ? "danger" : "primary"} onClick={onConfirm}>
+				{/* Initial focus goes to Cancel, never to the destructive action. */}
+				<Button data-autofocus disabled={pending} onClick={onCancel}>
+					{cancelLabel}
+				</Button>
+				<Button pending={pending} variant={tone === "danger" ? "danger" : "primary"} onClick={onConfirm}>
 					{confirmLabel}
 				</Button>
 			</DialogFooter>

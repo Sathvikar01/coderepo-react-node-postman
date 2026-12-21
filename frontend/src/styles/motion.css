@@ -1,0 +1,301 @@
+/* ==========================================================================
+   Motion layer
+   One file for the moments that answer what the user did: theme switch,
+   sign in, closing overlays, sliding indicators, small confirmations.
+   The command palette stays instant. Reduced motion: base.css stops every
+   animation, and the JS helpers skip their work.
+   ========================================================================== */
+
+/* ---------- Theme switch: the new theme grows as a circle ---------- */
+:root.theme-switching::view-transition-old(root),
+:root.theme-switching::view-transition-new(root) {
+	animation: none;
+	mix-blend-mode: normal;
+}
+
+:root.theme-switching::view-transition-new(root) {
+	z-index: 2;
+}
+
+/* Colour transitions would fight the snapshot; only the toggle glyph moves. */
+:root.theme-switching *:not(.theme-glyph__icon),
+:root.theme-switching *::before,
+:root.theme-switching *::after {
+	transition: none !important;
+}
+
+.theme-glyph {
+	display: inline-grid;
+	place-items: center;
+	overflow: hidden;
+}
+
+.theme-glyph__icon {
+	grid-area: 1 / 1;
+	transition:
+		transform 520ms var(--ease-out),
+		opacity 260ms ease;
+}
+
+.theme-glyph[data-theme-now="light"] .theme-glyph__sun {
+	opacity: 0;
+	transform: rotate(-90deg) scale(0.4);
+}
+
+.theme-glyph[data-theme-now="dark"] .theme-glyph__moon {
+	opacity: 0;
+	transform: rotate(90deg) scale(0.4);
+}
+
+/* ---------- Sign in, profile, sign out: a soft cross-fade ---------- */
+:root.view-fading::view-transition-old(root) {
+	animation: view-fade-out 220ms ease both;
+}
+
+:root.view-fading::view-transition-new(root) {
+	animation: view-settle-in 420ms var(--ease-out) both;
+}
+
+@keyframes view-fade-out {
+	to {
+		opacity: 0;
+	}
+}
+
+@keyframes view-settle-in {
+	from {
+		opacity: 0;
+		transform: scale(0.985);
+	}
+}
+
+/* ---------- Exit pictures of closed dialogs and menus ---------- */
+.ghost-exit,
+.ghost-exit *,
+.ghost-exit *::before,
+.ghost-exit *::after {
+	animation: none !important;
+	transition: none !important;
+}
+
+.ghost-scrim {
+	position: fixed;
+	inset: 0;
+	z-index: 2147482999;
+	background: var(--scrim);
+}
+
+/* ---------- Menus open from their trigger side ---------- */
+.menu {
+	--menu-from: translateY(-4px);
+	transform-origin: top center;
+}
+
+.menu[data-side="top"] {
+	--menu-from: translateY(4px);
+	transform-origin: bottom center;
+}
+
+.menu[data-side="right"] {
+	--menu-from: translateX(-4px);
+	transform-origin: left center;
+}
+
+.menu[data-side="left"] {
+	--menu-from: translateX(4px);
+	transform-origin: right center;
+}
+
+@keyframes menu-in {
+	from {
+		opacity: 0;
+		transform: var(--menu-from) scale(0.97);
+	}
+}
+
+.menu__item {
+	transition:
+		background-color var(--dur-press) ease,
+		color var(--dur-press) ease;
+}
+
+/* ---------- Tabs: one underline that slides ---------- */
+.tabs__list {
+	position: relative;
+}
+
+.tabs__indicator {
+	position: absolute;
+	bottom: 0;
+	left: 0;
+	width: 0;
+	height: 2px;
+	border-radius: 2px 2px 0 0;
+	background: var(--ink);
+	pointer-events: none;
+}
+
+.tabs__indicator[data-ready] {
+	transition:
+		transform 300ms var(--ease-out),
+		width 300ms var(--ease-out),
+		opacity var(--dur-fast) ease;
+}
+
+.tabs__indicator[data-empty] {
+	opacity: 0;
+}
+
+.tabs__list[data-indicator] .tabs__tab::after {
+	display: none;
+}
+
+.tabs__panel {
+	animation: panel-in var(--dur-fast) ease;
+}
+
+@keyframes panel-in {
+	from {
+		opacity: 0;
+	}
+}
+
+/* ---------- Segmented control: one thumb that slides ---------- */
+.segmented {
+	position: relative;
+}
+
+.segmented__thumb {
+	position: absolute;
+	top: 2px;
+	bottom: 2px;
+	left: 0;
+	width: 0;
+	border-radius: calc(var(--radius-control) - 2px);
+	background: var(--sheet);
+	box-shadow: 0 1px 2px rgb(19 33 58 / 12%);
+	pointer-events: none;
+}
+
+.segmented__thumb[data-ready] {
+	transition:
+		transform 280ms var(--ease-out),
+		width 280ms var(--ease-out);
+}
+
+.segmented__thumb[data-empty] {
+	opacity: 0;
+}
+
+.segmented__option {
+	position: relative;
+	z-index: 1;
+}
+
+.segmented[data-indicator] .segmented__option[aria-checked="true"] {
+	background: transparent;
+	box-shadow: none;
+}
+
+/* ---------- Rail: the active panel marker slides ---------- */
+.rail__group:has(.rail__indicator) {
+	position: relative;
+}
+
+.rail__indicator {
+	position: absolute;
+	top: 0;
+	right: 0;
+	left: 0;
+	height: 0;
+	border-radius: var(--radius-panel);
+	background: var(--sheet);
+	box-shadow: 0 0 0 1px var(--rule);
+	pointer-events: none;
+}
+
+.rail__indicator[data-ready] {
+	transition:
+		transform 340ms var(--ease-out),
+		height 340ms var(--ease-out),
+		opacity 200ms ease;
+}
+
+.rail__indicator[data-empty] {
+	opacity: 0;
+}
+
+.rail__group[data-indicator] .rail__item {
+	z-index: 1;
+}
+
+.rail__group[data-indicator] .rail__item[aria-current="true"],
+.rail__group[data-indicator] .rail__item[aria-current="true"]:hover {
+	background: transparent;
+	box-shadow: none;
+}
+
+.rail__item svg {
+	transition: transform var(--dur-base) var(--ease-out);
+}
+
+.rail__item[aria-current="true"] svg {
+	transform: translateY(-1px);
+}
+
+/* ---------- Switch: the thumb stretches on press and springs ---------- */
+.switch__thumb {
+	transition:
+		transform 300ms cubic-bezier(0.34, 1.36, 0.64, 1),
+		width var(--dur-fast) var(--ease-out);
+}
+
+.switch:active:not(:disabled) .switch__thumb {
+	width: 18px;
+}
+
+.switch[aria-checked="true"]:active:not(:disabled) .switch__thumb {
+	transform: translateX(10px);
+}
+
+/* ---------- Toasts leave the way they came ---------- */
+.toast {
+	transition:
+		opacity 400ms ease,
+		transform 400ms var(--ease-out);
+}
+
+.toast[data-leaving] {
+	opacity: 0;
+	transform: translateX(24px) scale(0.98);
+	transition-duration: 220ms;
+	transition-timing-function: ease;
+}
+
+/* ---------- Copy confirms with a check ---------- */
+.copy-btn[data-copied] {
+	color: var(--ok);
+}
+
+.copy-btn[data-copied] svg {
+	animation: icon-pop 360ms var(--ease-out);
+}
+
+@keyframes icon-pop {
+	from {
+		opacity: 0;
+		transform: scale(0.4) rotate(-20deg);
+	}
+}
+
+/* ---------- A new response settles in ---------- */
+.resp__summary {
+	animation: rise-in 360ms var(--ease-out) both;
+}
+
+@keyframes rise-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+}

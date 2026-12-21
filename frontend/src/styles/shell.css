@@ -56,13 +56,25 @@
 	min-width: 0;
 }
 
-.topbar__command {
+/* Brand and workspace sit over the rail and navigator columns. The fixed width
+   anchors the command bar to the workbench edge, so nothing on the right
+   (runtime state, environment name) can move it. */
+.topbar__lead {
 	display: flex;
+	flex: 0 0 calc(var(--rail-w) + var(--navigator-w) - var(--space-3));
 	align-items: center;
 	gap: var(--space-2);
-	width: min(420px, 34vw);
+	min-width: 0;
+	height: 100%;
+}
+
+.topbar__command {
+	display: flex;
+	flex: 0 1 420px;
+	align-items: center;
+	gap: var(--space-2);
 	height: var(--control-h);
-	margin: 0 auto;
+	margin: 0 auto 0 0;
 	padding: 0 var(--space-2) 0 var(--space-3);
 	border: 1px solid var(--rule-strong);
 	border-radius: var(--radius-control);
@@ -100,8 +112,13 @@
 	gap: 2px;
 }
 
+/* Fixed width: a long or short environment name does not resize the top bar. */
+.topbar__env .select {
+	width: 168px;
+}
+
 .topbar__env .select select {
-	max-width: 200px;
+	text-overflow: ellipsis;
 }
 
 .topbar__divider {
@@ -977,6 +994,15 @@
 		display: block;
 		background: var(--scrim);
 		animation: scrim-in var(--dur-base) ease;
+	}
+
+	/* No navigator column to sit over: the lead takes its content width. */
+	.topbar__lead {
+		flex: 0 1 auto;
+	}
+
+	.topbar__env .select {
+		width: 140px;
 	}
 
 	.topbar__command {

@@ -1,4 +1,4 @@
-import { CircleHelp, FileCheck2, Info, LogOut, Moon, Search, Server, ShieldCheck, SlidersHorizontal, Sun, Users } from "lucide-react";
+import { CircleHelp, FileCheck2, Info, LogOut, Moon, Search, ShieldCheck, SlidersHorizontal, Sun, Users } from "lucide-react";
 import { TracerMark } from "../../shared/components/TracerBrand.jsx";
 import { Button, IconButton, Kbd, Menu, Select } from "../../shared/ui/index.js";
 import { MOD_KEY } from "../../shared/utils/platform.js";
@@ -15,10 +15,8 @@ export function WorkspaceHeader({
 	account,
 	environments,
 	activeEnvironmentId,
-	localRuntime,
 	onEnvironmentChange,
 	onOpenEnvironments,
-	onOpenLocalRuntime,
 	onOpenChangeSafety,
 	onOpenProof,
 	onOpenProduct,
@@ -32,7 +30,11 @@ export function WorkspaceHeader({
 }) {
 	const environmentOptions = [
 		{ value: "", label: "No environment" },
-		...environments.map((environment) => ({ value: environment._id, label: environment.name })),
+		...environments.map((environment) => ({
+			value: environment._id,
+			// The revision tells which saved version a send resolves against.
+			label: environment.revision != null ? `${environment.name} · rev ${environment.revision}` : environment.name,
+		})),
 	];
 	const helpItems = [
 		...PRODUCT_SURFACES.map((surface) => ({
@@ -48,16 +50,17 @@ export function WorkspaceHeader({
 		{ label: "Switch profile", icon: Users, onSelect: onSwitchProfile },
 		{ label: "Sign out", icon: LogOut, onSelect: onSignOut },
 	];
-	const runtimeOn = localRuntime?.enabled === true;
 	return (
 		<header aria-label="Workspace" className="topbar" data-testid="app-header">
-			<div className="topbar__brand">
-				<TracerMark size={24} />
-				<span className="topbar__name" translate="no">
-					Tracer
-				</span>
+			<div className="topbar__lead">
+				<div className="topbar__brand">
+					<TracerMark size={24} />
+					<span className="topbar__name" translate="no">
+						Tracer
+					</span>
+				</div>
+				{workspaceCommand && <div className="topbar__workspace">{workspaceCommand}</div>}
 			</div>
-			{workspaceCommand && <div className="topbar__workspace">{workspaceCommand}</div>}
 			<button
 				aria-keyshortcuts="Control+K Meta+K"
 				aria-label="Search requests or run a command"
@@ -67,11 +70,6 @@ export function WorkspaceHeader({
 				<Kbd>{`${MOD_KEY}\u00a0K`}</Kbd>
 			</button>
 			<div className="topbar__end">
-				{runtimeOn && (
-					<Button aria-label="Local runtime is on" className="topbar__runtime" icon={Server} size="sm" variant="ghost" onClick={onOpenLocalRuntime}>
-						<span className="topbar__hide-md">Local runtime on</span>
-					</Button>
-				)}
 				<div className="topbar__env topbar__hide-sm">
 					<Select
 						aria-label="Active environment"
@@ -96,12 +94,18 @@ export function WorkspaceHeader({
 				</Button>
 				<span aria-hidden="true" className="topbar__divider topbar__hide-sm" />
 				<Menu icon={CircleHelp} items={helpItems} label="Help and product information" />
-				<IconButton
+				<button
+					aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"}
+					className="icon-btn btn--ghost icon-btn--md theme-glyph"
 					data-testid="theme-toggle"
-					icon={theme === "dark" ? Sun : Moon}
-					label={theme === "dark" ? "Use light theme" : "Use dark theme"}
+					data-theme-now={theme}
+					title={theme === "dark" ? "Use light theme" : "Use dark theme"}
+					type="button"
 					onClick={onToggleTheme}
-				/>
+				>
+					<Sun aria-hidden="true" className="theme-glyph__icon theme-glyph__sun" size={16} strokeWidth={1.75} />
+					<Moon aria-hidden="true" className="theme-glyph__icon theme-glyph__moon" size={16} strokeWidth={1.75} />
+				</button>
 				<Menu className="topbar__profile" items={profileItems} label="Profile" variant="ghost">
 					<ProfileAvatar profile={profile} size="small" />
 					<span className="sr-only">Profile: </span>

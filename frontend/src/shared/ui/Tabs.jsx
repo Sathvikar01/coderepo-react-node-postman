@@ -1,5 +1,6 @@
-import { createContext, use, useId } from "react";
+import { createContext, use, useCallback, useId } from "react";
 import { useRovingTabs } from "../hooks/useRovingTabs.js";
+import { useSlidingIndicator } from "../motion/useSlidingIndicator.js";
 
 const cx = (...parts) => parts.filter(Boolean).join(" ");
 const TabsContext = createContext(null);
@@ -27,10 +28,21 @@ export function Tabs({ value, onChange, idPrefix = null, className = "", childre
 
 export function TabList({ label, className = "", end = null, children }) {
 	const roving = useRovingTabs();
+	const slider = useSlidingIndicator('[role="tab"][aria-selected="true"]', { inset: 8 });
+	const { listRef } = roving;
+	const { containerRef } = slider;
+	const setList = useCallback(
+		(node) => {
+			listRef.current = node;
+			containerRef(node);
+		},
+		[listRef, containerRef],
+	);
 	return (
 		<div className={cx("tabs__bar", className)}>
-			<div aria-label={label} className="tabs__list" ref={roving.listRef} role="tablist" onKeyDown={roving.onKeyDown}>
+			<div aria-label={label} className="tabs__list" ref={setList} role="tablist" onKeyDown={roving.onKeyDown}>
 				{children}
+				<span aria-hidden="true" className="tabs__indicator" ref={slider.indicatorRef} />
 			</div>
 			{end && <div className="tabs__end">{end}</div>}
 		</div>

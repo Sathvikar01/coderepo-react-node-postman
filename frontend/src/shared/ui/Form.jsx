@@ -1,5 +1,6 @@
 import { Children, cloneElement, isValidElement, useId } from "react";
 import { ChevronDown, Search } from "lucide-react";
+import { useSlidingIndicator } from "../motion/useSlidingIndicator.js";
 
 const cx = (...parts) => parts.filter(Boolean).join(" ");
 
@@ -125,8 +126,10 @@ export function Switch({ checked, onChange, label, description = null, disabled 
  * `options`: [{ value, label, icon }].
  */
 export function SegmentedControl({ label, value, onChange, options, size = "md", className = "" }) {
+	const slider = useSlidingIndicator('[role="radio"][aria-checked="true"]');
 	return (
-		<div aria-label={label} className={cx("segmented", `segmented--${size}`, className)} role="radiogroup">
+		<div aria-label={label} className={cx("segmented", `segmented--${size}`, className)} ref={slider.containerRef} role="radiogroup">
+			<span aria-hidden="true" className="segmented__thumb" ref={slider.indicatorRef} />
 			{options.map((option) => {
 				const Glyph = option.icon;
 				const selected = option.value === value;

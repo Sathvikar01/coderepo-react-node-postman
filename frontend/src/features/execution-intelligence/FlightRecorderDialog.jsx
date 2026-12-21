@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Download, FileInput, GitCompareArrows, HelpCircle, Scissors, Square } from "lucide-react";
 import {
 	Badge,
@@ -402,7 +402,7 @@ function CompareView({ comparison, loading, failed }) {
 	);
 }
 
-function MinimizeView({ job, busy, targetMode, allowUnsafeLocal, onTargetMode, onAllowUnsafeLocal, onStart, onCancel, onOpenDraft }) {
+function MinimizeView({ job, busy, pending, targetMode, allowUnsafeLocal, onTargetMode, onAllowUnsafeLocal, onStart, onCancel, onOpenDraft }) {
 	const summary = minimizationSummary(job);
 	const running = job?.status === "running";
 	const result = job?.status === "completed" ? job.result : null;
@@ -490,7 +490,7 @@ function MinimizeView({ job, busy, targetMode, allowUnsafeLocal, onTargetMode, o
 						Cancel minimization
 					</Button>
 				) : (
-					<Button icon={Scissors} pending={busy} variant={result ? "secondary" : "primary"} onClick={onStart}>
+					<Button disabled={busy} icon={Scissors} pending={pending} variant={result ? "secondary" : "primary"} onClick={onStart}>
 						{job ? "Start minimization again" : "Start minimization"}
 					</Button>
 				)}
@@ -509,7 +509,7 @@ function MinimizeView({ job, busy, targetMode, allowUnsafeLocal, onTargetMode, o
 	);
 }
 
-function CapsuleView({ busy, exported, includeResponseBody, onIncludeResponseBody, onExport, capsuleText, onCapsuleText, importPreview, onPreview, onOpenDraft }) {
+function CapsuleView({ busy, pending, exported, includeResponseBody, onIncludeResponseBody, onExport, capsuleText, onCapsuleText, importPreview, onPreview, onOpenDraft }) {
 	return (
 		<div className="recorder__capsule" data-testid="repro-capsule">
 			<Section title="Export capsule">
@@ -522,7 +522,7 @@ function CapsuleView({ busy, exported, includeResponseBody, onIncludeResponseBod
 					onChange={(event) => onIncludeResponseBody(event.target.checked)}
 				/>
 				<div className="row row--wrap" data-testid="recorder-actions">
-					<Button icon={Download} pending={busy === "export"} disabled={Boolean(busy)} variant="primary" onClick={onExport}>
+					<Button icon={Download} pending={pending === "export"} disabled={busy} variant="primary" onClick={onExport}>
 						Export capsule
 					</Button>
 				</div>
@@ -541,7 +541,7 @@ function CapsuleView({ busy, exported, includeResponseBody, onIncludeResponseBod
 					/>
 				</Field>
 				<div className="row row--wrap" data-testid="recorder-actions">
-					<Button disabled={!capsuleText || Boolean(busy)} pending={busy === "preview"} onClick={onPreview}>
+					<Button disabled={!capsuleText || busy} pending={pending === "preview"} onClick={onPreview}>
 						Preview import
 					</Button>
 					{importPreview && (
@@ -586,8 +586,11 @@ export function FlightRecorderDialog({ comparisonIds = null, executionId, onClos
 	const [job, setJob] = useState(null);
 	const [targetMode, setTargetMode] = useState("execution");
 	const [allowUnsafeLocal, setAllowUnsafeLocal] = useState(false);
-	// busy names the action in flight ("export", "preview", "minimize") so only its button spins.
-	const [busy, setBusy] = useState("");
+	// running holds every action in flight ("export", "preview", "minimize", "cancel").
+	// Any running action disables all of them; only the running action's own button spins.
+	const [running, setRunning] = useState(() => new Set());
+	const runningRef = useRef(new Set());
+	const busy = running.size > 0;
 
 	useEffect(() => {
 		let current = true;
@@ -630,14 +633,18 @@ export function FlightRecorderDialog({ comparisonIds = null, executionId, onClos
 	}, [job]);
 
 	const run = async (name, action) => {
-		setBusy(name);
+		// Synchronous guard: a second click before the re-render must not start another action.
+		if (runningRef.current.size > 0) return;
+		runningRef.current.add(name);
+		setRunning(new Set(runningRef.current));
 		setError("");
 		try {
 			await action();
 		} catch (caught) {
 			setError(recorderErrorMessage(caught));
 		} finally {
-			setBusy("");
+			runningRef.current.delete(name);
+			setRunning(new Set(runningRef.current));
 		}
 	};
 
@@ -719,7 +726,8 @@ export function FlightRecorderDialog({ comparisonIds = null, executionId, onClos
 							<TabPanel value="minimize">
 								<MinimizeView
 									allowUnsafeLocal={allowUnsafeLocal}
-									busy={busy === "minimize" || busy === "cancel"}
+									busy={busy}
+									pending={running.has("minimize") || running.has("cancel")}
 									job={job}
 									targetMode={targetMode}
 									onAllowUnsafeLocal={setAllowUnsafeLocal}
@@ -731,7 +739,8 @@ export function FlightRecorderDialog({ comparisonIds = null, executionId, onClos
 							</TabPanel>
 							<TabPanel value="capsule">
 								<CapsuleView
-									busy={busy === "export" || busy === "preview" ? busy : ""}
+									busy={busy}
+									pending={running.has("export") ? "export" : running.has("preview") ? "preview" : ""}
 									capsuleText={capsuleText}
 									exported={exported}
 									importPreview={importPreview}

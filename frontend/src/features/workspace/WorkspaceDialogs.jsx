@@ -9,7 +9,7 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 function ConflictDialog({ busy, error, onClose, onReload, onSaveCopy }) {
 	return (
 		<Dialog size="sm" onClose={() => !busy && onClose()}>
-			<DialogHeader title="Collection changed" />
+			<DialogHeader closeDisabled={busy} title="Collection changed" />
 			<DialogBody>
 				<div className="stack">
 					<p>Someone saved this collection after you opened it. Your draft is safe and was not saved.</p>
@@ -18,13 +18,13 @@ function ConflictDialog({ busy, error, onClose, onReload, onSaveCopy }) {
 				</div>
 			</DialogBody>
 			<DialogFooter>
-				<Button disabled={busy} onClick={onClose}>
+				<Button data-autofocus disabled={busy} onClick={onClose}>
 					Cancel
 				</Button>
 				<Button disabled={busy} onClick={onReload}>
 					Reload collection
 				</Button>
-				<Button autoFocus pending={busy} variant="primary" onClick={onSaveCopy}>
+				<Button pending={busy} variant="primary" onClick={onSaveCopy}>
 					Save as a copy
 				</Button>
 			</DialogFooter>
@@ -207,6 +207,14 @@ export function WorkspaceDialogs({ actions, collectionAuth = null, collections, 
 		);
 	}
 
+	if (dialog.kind === "sign-out") {
+		return (
+			<ConfirmDialog confirmLabel="Discard and sign out" title="Sign out and discard changes?" onCancel={onClose} onConfirm={() => actions.confirmSignOut()}>
+				<p>Signing out closes every open request tab and cancels active sends. Unsaved changes are discarded.</p>
+			</ConfirmDialog>
+		);
+	}
+
 	if (dialog.kind === "switch-workspace") {
 		return (
 			<ConfirmDialog confirmLabel="Switch workspace" title="Switch workspace?" onCancel={onClose} onConfirm={() => actions.confirmWorkspaceSwitch()}>
@@ -220,7 +228,14 @@ export function WorkspaceDialogs({ actions, collectionAuth = null, collections, 
 
 	if (dialog.kind === "clear-history") {
 		return (
-			<ConfirmDialog confirmLabel="Clear history" pending={busy} title="Clear history?" onCancel={onClose} onConfirm={() => actions.clearHistory()}>
+			<ConfirmDialog
+				confirmLabel="Clear history"
+				error={dialogError || null}
+				pending={busy}
+				title="Clear history?"
+				onCancel={onClose}
+				onConfirm={() => actions.clearHistory()}
+			>
 				<p>
 					Visible history entries are hidden and their stored bodies removed. Execution receipts stay until they expire, so duplicates are
 					never sent again.

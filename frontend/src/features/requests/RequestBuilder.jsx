@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Code2, FilePlus2, Save, Send, Square } from "lucide-react";
 import {
 	Button,
@@ -18,7 +18,10 @@ import {
 import { AssertionEditor } from "../scripts/AssertionEditor.jsx";
 import { ScriptEditor } from "../scripts/ScriptEditor.jsx";
 import { assertionsOf, enabledAssertionCount } from "../scripts/assertions.js";
+import { dialogStackSize } from "../../shared/components/dialog-stack.js";
+import { workspaceShortcutIntent } from "../workspace/workspace-workflow.js";
 import { KeyValueEditor } from "./KeyValueEditor.jsx";
+import { seedOverride, sendProblems, timeoutBlur, timeoutEdit } from "./request-checks.js";
 
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const NO_BODY_METHODS = ["GET", "HEAD"];
@@ -62,7 +65,7 @@ function defaultAuth(mode) {
 	return { mode: "none" };
 }
 
-function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverrideChange }) {
+function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverrideChange, problems, showEmpty }) {
 	// A non-null override means "send-only" mode: it applies to the next send and is never saved.
 	const sendOnly = authOverride != null;
 	const saved = auth ?? { mode: "none" };
@@ -73,6 +76,10 @@ function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverri
 	// Send-only values can be real credentials, so they are masked on screen.
 	const secretType = sendOnly ? "password" : "text";
 	const inheritSource = saved.mode === "inherit" ? collectionAuth : null;
+	const shown = sendOnly ? problems.override : problems.saved;
+	// Blank fields are flagged only after a blocked send; typed literal values at once.
+	const errorFor = (field) => (shown[field] && (showEmpty || !shown[field].empty) ? shown[field].message : null);
+	const savedBroken = sendOnly && Object.keys(problems.saved).length > 0;
 
 	return (
 		<div className="rb__form">
@@ -80,7 +87,7 @@ function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverri
 				checked={sendOnly}
 				description="Use credentials for the next send only. They are never saved."
 				label="Send-only override"
-				onChange={(next) => onOverrideChange(next ? { mode: "none" } : null)}
+				onChange={(next) => onOverrideChange(next ? seedOverride(auth, collectionAuth) : null)}
 			/>
 			<Field label={sendOnly ? "Override type" : "Type"}>
 				<Select aria-label="Authentication mode" options={AUTH_MODES} value={mode} onChange={(event) => commit(defaultAuth(event.target.value))} />
@@ -93,7 +100,7 @@ function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverri
 				</p>
 			)}
 			{mode === "bearer" && (
-				<Field label="Token">
+				<Field error={errorFor("tokenTemplate")} label="Token">
 					<TextInput
 						autoComplete="off"
 						code
@@ -107,7 +114,7 @@ function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverri
 			)}
 			{mode === "basic" && (
 				<div className="rb__pair">
-					<Field label="Username">
+					<Field error={errorFor("usernameTemplate")} label="Username">
 						<TextInput
 							autoComplete="off"
 							code
@@ -116,7 +123,7 @@ function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverri
 							onChange={(event) => update({ usernameTemplate: event.target.value })}
 						/>
 					</Field>
-					<Field label="Password">
+					<Field error={errorFor("passwordTemplate")} label="Password">
 						<TextInput
 							autoComplete="off"
 							code
@@ -131,10 +138,18 @@ function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverri
 			{mode === "apiKey" && (
 				<>
 					<div className="rb__pair">
-						<Field label="Key name">
-							<TextInput autoComplete="off" code spellCheck={false} value={effective.key ?? ""} onChange={(event) => update({ key: event.target.value })} />
+						<Field error={errorFor("key")} label="Key name">
+							<TextInput
+								autoComplete="off"
+								code
+								maxLength={256}
+								placeholder="X-API-Key"
+								spellCheck={false}
+								value={effective.key ?? ""}
+								onChange={(event) => update({ key: event.target.value })}
+							/>
 						</Field>
-						<Field label="Value">
+						<Field error={errorFor("valueTemplate")} label="Value">
 							<TextInput
 								autoComplete="off"
 								code
@@ -152,7 +167,13 @@ function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverri
 			)}
 			{!sendOnly && ["bearer", "basic", "apiKey"].includes(mode) && (
 				<p className="rb__hint">
-					Saved credentials must be variable references, such as <code className="code">{"{{orders_token}}"}</code>.
+					Every send and save needs credential fields as variable references, such as <code className="code">{"{{orders_token}}"}</code>.
+					To send a literal value once, use a send-only override.
+				</p>
+			)}
+			{savedBroken && (
+				<p className="rb__hint rb__hint--warn" role="status">
+					The saved authentication is not valid, and every send includes it. Turn off the override to fix it.
 				</p>
 			)}
 		</div>
@@ -231,7 +252,6 @@ function TimeoutField({ bounds, value, onCommit }) {
 		setSeen(value);
 		setText(String(value));
 	}
-	const clamp = (raw) => Math.min(bounds.max, Math.max(bounds.min, Number(raw) || bounds.min));
 	return (
 		<Field hint={`Between ${bounds.min.toLocaleString()} and ${bounds.max.toLocaleString()} ms.`} label="Timeout (ms)">
 			<TextInput
@@ -243,14 +263,15 @@ function TimeoutField({ bounds, value, onCommit }) {
 				type="number"
 				value={text}
 				onBlur={() => {
-					const next = clamp(text);
+					const next = timeoutBlur(text, value, bounds);
 					setText(String(next));
 					if (next !== value) onCommit(next);
 				}}
 				onChange={(event) => {
-					setText(event.target.value);
-					const number = Number(event.target.value);
-					if (event.target.value && number >= bounds.min && number <= bounds.max) onCommit(number);
+					// Above the max commits the max and shows it, so a send never uses a value the field does not show.
+					const edit = timeoutEdit(event.target.value, bounds);
+					setText(edit.text);
+					if (edit.commit != null && edit.commit !== value) onCommit(edit.commit);
 				}}
 			/>
 		</Field>
@@ -291,6 +312,46 @@ export function RequestBuilder({
 	const scriptCount = (scripts.preRequest.trim() ? 1 : 0) + (scripts.test.trim() ? 1 : 0);
 	const reason = readOnlyReason(canWrite, canExecute);
 	const environmentCount = environments?.length ?? 0;
+	const rootReference = useRef(null);
+	const focusProblem = useRef(false);
+	// Blank required fields show their error only after a send was blocked, per request.
+	const [showEmpty, setShowEmpty] = useState(false);
+	const [problemRequestId, setProblemRequestId] = useState(request.id);
+	if (problemRequestId !== request.id) {
+		setProblemRequestId(request.id);
+		setShowEmpty(false);
+	}
+	// Inputs the backend rejects on every send; the send is held back until they are fixed.
+	const problems = sendProblems({ auth: request.auth, authOverride });
+	const blocked = canExecute && !running && problems.count > 0;
+	const revealProblems = () => {
+		setShowEmpty(true);
+		setSection("auth");
+		focusProblem.current = true;
+	};
+	const sendOrReveal = () => (blocked ? revealProblems() : onSend());
+
+	useEffect(() => {
+		if (!focusProblem.current) return;
+		focusProblem.current = false;
+		rootReference.current?.querySelector('.rb__panel [aria-invalid="true"]')?.focus();
+	});
+
+	// The workspace sends on Ctrl/Cmd+Enter from a window listener. A capture listener
+	// runs first, so a blocked send shows its problem instead of reaching the backend.
+	const shortcutGuard = useRef(null);
+	shortcutGuard.current = blocked ? revealProblems : null;
+	useEffect(() => {
+		const onKeyDown = (event) => {
+			if (!shortcutGuard.current) return;
+			if (workspaceShortcutIntent(event, { dialogOpen: dialogStackSize() > 0 }) !== "send") return;
+			event.preventDefault();
+			event.stopPropagation();
+			shortcutGuard.current();
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, []);
 
 	const sections = [
 		{ id: "params", label: "Params", count: countEnabled(request.query) },
@@ -304,12 +365,14 @@ export function RequestBuilder({
 
 	const sendTitle = running
 		? "Cancel this send"
-		: canExecute
-			? `Send request (${MOD}+Enter)`
-			: "Your role cannot send requests.";
+		: !canExecute
+			? "Your role cannot send requests."
+			: blocked
+				? "Fix the authentication problem before sending."
+				: `Send request (${MOD}+Enter)`;
 
 	return (
-		<section aria-label="Request builder" className="rb" data-testid="request-builder">
+		<section aria-label="Request builder" className="rb" data-testid="request-builder" ref={rootReference}>
 			<div className="rb__identity" data-testid="request-identity">
 				<div className="rb__title">
 					<input
@@ -386,7 +449,7 @@ export function RequestBuilder({
 					icon={running ? Square : Send}
 					title={sendTitle}
 					variant={running ? "secondary" : "primary"}
-					onClick={onSend}
+					onClick={sendOrReveal}
 				>
 					{running ? "Cancel" : "Send"}
 				</Button>
@@ -422,6 +485,8 @@ export function RequestBuilder({
 							authOverride={authOverride}
 							collectionAuth={collectionAuth}
 							onAuthChange={(auth) => onChange({ auth })}
+							problems={problems}
+							showEmpty={showEmpty}
 							onOverrideChange={onOverrideChange}
 						/>
 					</TabPanel>

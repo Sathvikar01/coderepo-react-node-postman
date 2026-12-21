@@ -70,9 +70,11 @@
 	--z-toast: 80;
 }
 
-/* Light: cool paper, navy ink */
+/* Light: cool paper, navy ink. `[data-theme="light"]` on any element pins a
+   subtree to light (the sign-in page is always light). */
 :root,
-:root[data-theme="light"] {
+:root[data-theme="light"],
+[data-theme="light"] {
 	color-scheme: light;
 
 	--paper: #edf0f4; /* app canvas */

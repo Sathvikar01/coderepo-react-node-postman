@@ -130,6 +130,22 @@
 	font-size: var(--text-xs);
 }
 
+/* Name over a muted "N rules · source" line; both truncate in a narrow panel. */
+.examples__text {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+	padding: var(--space-1) 0;
+}
+
+.examples__info {
+	overflow: hidden;
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .examples__meta .status-code {
 	font-size: var(--text-xs);
 }

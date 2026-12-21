@@ -154,8 +154,13 @@ export function ChangeSafetyDialog({
 		.map((item) => ({ value: item._id, label: item.name }));
 	const baselineOptions = versions.map((item) => ({
 		value: String(item.revision),
-		label: `v${item.revision}${Number(item.revision) === currentRevision ? " (current)" : item.actorName ? ` by ${item.actorName}` : ""}`,
+		label: `v${item.revision}${Number(item.revision) === currentRevision ? " (current)" : item.actorName ? ` by ${item.actorName}` : " (saved version)"}`,
 	}));
+	// Option text stays the bare environment name; the revision shows in the field hint.
+	const environmentRevision = (id) => {
+		const revision = environments.find((item) => item._id === id)?.revision;
+		return revision == null ? "" : ` Revision v${revision}.`;
+	};
 	const changeOptions = (analysis?.impactDiff?.changes ?? []).map((item, index) => ({
 		value: String(index),
 		label: impactLabel(item, index),
@@ -207,6 +212,8 @@ export function ChangeSafetyDialog({
 					? `Generated and published ${plural(generated, "contract")} from source environment responses.${skipped ? ` ${plural(skipped, "current contract")} stayed unchanged.` : ""}`
 					: "All affected requests already have a current published contract.",
 			);
+			// Keep the Contract step open so the result notice stays visible.
+			setOpenStep("contract");
 		} catch (caught) {
 			setError(caught.message);
 		} finally {
@@ -241,7 +248,8 @@ export function ChangeSafetyDialog({
 	const contractStale = countOf(analysis?.contracts?.stale);
 	const contractCurrent = countOf(analysis?.contracts?.boundToCurrent) + countOf(analysis?.contracts?.unbound);
 	const proof = result?.proof ?? null;
-	const proofState = proof?.state ?? "UNKNOWN";
+	// Before a proof exists there is no backend verdict to show.
+	const proofState = proof?.state ?? "Not generated";
 	const runState = result?.rehearsal?.run?.runState ?? result?.rehearsal?.run?.state ?? null;
 	const executedCount = countOf(result?.rehearsal?.executedStepIds?.length);
 	const changes = analysis?.impactDiff?.changes ?? [];
@@ -265,14 +273,25 @@ export function ChangeSafetyDialog({
 		proof: proof ? "done" : "waiting",
 	};
 	const order = ["edit", "snapshot", "impact", "drift", "rehearse", "contract", "verify", "proof"];
-	const autoStep = proof ? "proof" : (order.find((key) => states[key] === "current" || states[key] === "blocked") ?? "edit");
+	// Missing or stale contracts open the Contract step (with its generate action),
+	// unless the rehearsal itself is blocked and needs action first.
+	const autoStep = proof
+		? "proof"
+		: has && needsContracts && states.rehearse !== "blocked"
+			? "contract"
+			: (order.find((key) => states[key] === "current" || states[key] === "blocked") ?? "edit");
 	const expanded = openStep ?? autoStep;
 	const toggle = (key) => () => setOpenStep(expanded === key ? "" : key);
 
 	const primary = proof ? (
-		<Button icon={ShieldCheck} onClick={() => onProofGenerated?.(proof)} variant="primary">
-			Open verification proof
-		</Button>
+		<>
+			<Button disabled={!analysis?.canRun || !canExecute || Boolean(busy)} icon={Play} onClick={run} pending={busy === "run"}>
+				Run again
+			</Button>
+			<Button icon={ShieldCheck} onClick={() => onProofGenerated?.(proof)} variant="primary">
+				Open verification proof
+			</Button>
+		</>
 	) : has ? (
 		<Button disabled={!analysis.canRun || !canExecute || Boolean(busy)} icon={Play} onClick={run} pending={busy === "run"} variant="primary">
 			Run rehearsal
@@ -351,7 +370,7 @@ export function ChangeSafetyDialog({
 											value={baselineRevision}
 										/>
 									</Field>
-									<Field hint="Tracer reads current responses here." label="Source environment">
+									<Field hint={`Tracer reads current responses here.${environmentRevision(sourceEnvironmentId)}`} label="Source environment">
 										<Select
 											onChange={(event) => {
 												setSourceEnvironmentId(event.target.value);
@@ -361,7 +380,7 @@ export function ChangeSafetyDialog({
 											value={sourceEnvironmentId}
 										/>
 									</Field>
-									<Field hint="Tracer rehearses the change here." label="Target environment">
+									<Field hint={`Tracer rehearses the change here.${environmentRevision(targetEnvironmentId)}`} label="Target environment">
 										<Select
 											disabled={targetOptions.length === 0}
 											onChange={(event) => {
@@ -596,7 +615,7 @@ export function ChangeSafetyDialog({
 													pending={busy === "contracts"}
 													size="sm"
 												>
-													Generate contracts
+													Generate contracts from source
 												</Button>
 											</div>
 										)}
@@ -636,7 +655,7 @@ export function ChangeSafetyDialog({
 								onToggle={toggle("proof")}
 								open={expanded === "proof"}
 								state={states.proof}
-								summary={proof ? "Proof ready" : "Tracer writes a tamper-evident proof."}
+								summary={proof ? "Proof ready" : has ? "Not generated" : "Tracer writes a tamper-evident proof."}
 								title="Proof"
 							>
 								{proof ? (

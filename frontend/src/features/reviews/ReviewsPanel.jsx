@@ -100,23 +100,37 @@ export function ReviewsPanel({ workspaceId, profileId, role, onToast, liveTick, 
 	const [lastOpenedId, setLastOpenedId] = useState(null);
 	const [promoting, setPromoting] = useState(false);
 	const loadedOnce = useRef(false);
+	// Only the newest load may apply its result; an older, slower load must not
+	// overwrite it (for example, a list from before a workspace switch).
+	const loadSeq = useRef(0);
 
 	const canMutate = role === "OWNER" || role === "EDITOR";
 
+	// A different workspace has a different review list: close any open detail.
+	useEffect(() => {
+		setSelectedId(null);
+		setLastOpenedId(null);
+	}, [workspaceId]);
+
 	const reload = useCallback(async () => {
 		if (!workspaceId) return;
+		const seq = ++loadSeq.current;
 		// Background refreshes keep the list in place; only the first load shows a skeleton.
 		if (!loadedOnce.current) setLoading(true);
 		setError("");
 		try {
 			const [list, workspace] = await Promise.all([reviewsApi.list(), workspaceApi.get(workspaceId)]);
-			setReviews(unwrap(list, []));
+			if (seq !== loadSeq.current) return;
+			const items = unwrap(list, []);
+			setReviews(items);
 			setMembers(workspace?.data?.members ?? workspace?.members ?? []);
+			// The open detail follows the loaded list: close it when its review is gone.
+			setSelectedId((current) => (current && !(Array.isArray(items) && items.some((item) => sameId(item._id, current))) ? null : current));
 			loadedOnce.current = true;
 		} catch (loadError) {
-			setError(loadError.message);
+			if (seq === loadSeq.current) setError(loadError.message);
 		} finally {
-			setLoading(false);
+			if (seq === loadSeq.current) setLoading(false);
 		}
 	}, [workspaceId]);
 
@@ -300,6 +314,10 @@ function ReviewRow({ current, item, members, onOpen }) {
 			<span className="reviews__row-meta">
 				<span className="reviews__id">{item.displayId}</span>
 				<span className="reviews__row-author">{memberName(members, item.createdByProfileId)}</span>
+				{item.findingType && <span>{sentenceCase(item.findingType)}</span>}
+				<span className="reviews__row-author">
+					{item.assigneeProfileId ? `Assigned to ${memberName(members, item.assigneeProfileId)}` : "Unassigned"}
+				</span>
 				<time className="reviews__row-time" dateTime={item.updatedAt} title={formatTimestamp(item.updatedAt)}>
 					{relativeTime(item.updatedAt)}
 				</time>
@@ -495,9 +513,8 @@ function StateLine({ label, state }) {
 function EvidenceSummary({ detail }) {
 	const evidence = detail.evidence ?? {};
 	const summaryKeys = EVIDENCE_SUMMARY_KEYS.filter((key) => evidence[key] != null && evidence[key] !== "");
-	const otherKeys = Object.keys(evidence).filter(
-		(key) => !summaryKeys.includes(key) && evidenceValue(evidence[key]) !== "—",
-	);
+	// Empty evidence fields stay listed and show "—".
+	const otherKeys = Object.keys(evidence).filter((key) => !summaryKeys.includes(key));
 	const executions = Array.isArray(evidence.executionIds) ? evidence.executionIds.length : 0;
 	return (
 		<section aria-labelledby="reviews-evidence" className="reviews__section">

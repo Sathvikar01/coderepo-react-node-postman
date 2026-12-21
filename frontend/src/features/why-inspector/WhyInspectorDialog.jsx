@@ -74,6 +74,23 @@ function short(value, length = 24) {
 	return text.length > length ? `${text.slice(0, length)}…` : text;
 }
 
+const SECTION_LABEL = { configuration: "Configuration", execution: "Execution", change: "Change", evidence: "Evidence", verification: "Verification" };
+
+// Arrow keys, Home and End move focus between the evidence-chain rungs.
+function onRungKeyDown(event) {
+	const buttons = [...event.currentTarget.querySelectorAll(".why__rung-button:not([disabled])")];
+	const index = buttons.indexOf(document.activeElement);
+	if (index === -1) return;
+	let target = null;
+	if (event.key === "ArrowUp" || event.key === "ArrowLeft") target = buttons[(index - 1 + buttons.length) % buttons.length];
+	else if (event.key === "ArrowDown" || event.key === "ArrowRight") target = buttons[(index + 1) % buttons.length];
+	else if (event.key === "Home") target = buttons[0];
+	else if (event.key === "End") target = buttons[buttons.length - 1];
+	if (!target) return;
+	event.preventDefault();
+	target.focus();
+}
+
 function SectionChip({ state }) {
 	return (
 		<Badge data-testid="why-chip" tone={toneOf(sectionStateTone(state))}>
@@ -576,6 +593,7 @@ export function WhyInspectorDialog({ executionId, proofText = null, onClose, onI
 	const state = linkedState(verification);
 	const chain = explanation?.evidence?.chain ?? [];
 	const nodes = new Map(chain.map((node) => [node.id ?? node.kind, node]));
+	const availability = explanation?.availability ?? {};
 	const missingCount = RUNGS.filter((rung) => !nodes.get(rung.id)?.available).length;
 	const firstReason = verification?.reasons?.[0]?.text ?? null;
 	const explanationText =
@@ -672,24 +690,40 @@ export function WhyInspectorDialog({ executionId, proofText = null, onClose, onI
 										<h3 className="section-title">Evidence chain</h3>
 										<span className="muted num">{missingCount === 0 ? "All recorded" : `${missingCount} missing`}</span>
 									</div>
-									<ol className="why__rungs" data-testid="why-chain">
+									<ol className="why__rungs" data-testid="why-chain" onKeyDown={onRungKeyDown}>
 										{RUNGS.map((rung, index) => {
 											const node = nodes.get(rung.id);
 											const status = node?.status ?? "not_recorded";
 											const available = Boolean(node?.available);
+											const section = availability[rung.section];
+											const sectionText = section
+												? `${SECTION_LABEL[rung.section] ?? rung.section} section: ${sectionStateLabel(section.state)}`
+												: null;
 											return (
 												<li className={`why__rung${available ? "" : " why__rung--missing"}`} data-rung={rung.id} key={rung.id}>
 													<button
 														aria-current={selected === rung.id ? "true" : undefined}
 														className="why__rung-button"
 														onClick={() => setSelected(rung.id)}
+														tabIndex={selectedRung.id === rung.id ? 0 : -1}
 														type="button"
 													>
 														<span aria-hidden="true" className={`why__rung-dot why__rung-dot--${toneOf(linkStatusTone(status))}`}>
 															<span className="num">{index + 1}</span>
 														</span>
 														<span className="why__rung-text">
-															<span className="why__rung-label">{rung.label}</span>
+															<span className="why__rung-label">
+																{rung.label}
+																{/* Section availability. It is in aria-label, not text, so the rung text stays the link status. */}
+																{sectionText && (
+																	<span
+																		aria-label={sectionText}
+																		className={`why__rung-avail why__rung-avail--${toneOf(sectionStateTone(section.state))}`}
+																		role="img"
+																		title={sectionText}
+																	/>
+																)}
+															</span>
 															<span className="why__rung-source">{node?.owner ?? "No source recorded"}</span>
 														</span>
 														<Badge data-testid="why-chip" tone={toneOf(linkStatusTone(status))}>
@@ -719,31 +753,30 @@ export function WhyInspectorDialog({ executionId, proofText = null, onClose, onI
 								</section>
 							</div>
 
-							{explanation.recorded && (
-								<details className="why__meta">
-									<summary>Explanation details</summary>
-									<dl className="facts">
-										<div className="why__fact" data-testid="why-fact">
-											<dt>Question</dt>
-											<dd>{explanation.question}</dd>
-										</div>
-										<div className="why__fact" data-testid="why-fact">
-											<dt>Execution</dt>
-											<dd className="code">{explanation.executionId ?? "Not recorded"}</dd>
-										</div>
-										<div className="why__fact" data-testid="why-fact">
-											<dt>Envelope</dt>
-											<dd className="code">
-												{explanation.kind} v{explanation.schemaVersion}
-											</dd>
-										</div>
-										<div className="why__fact" data-testid="why-fact">
-											<dt>Generated</dt>
-											<dd>{explanation.generatedAt}</dd>
-										</div>
-									</dl>
-								</details>
-							)}
+							{/* Shown also without an execution record: the projection metadata is still real. */}
+							<details className="why__meta" open={!explanation.recorded || undefined}>
+								<summary>Explanation details</summary>
+								<dl className="facts">
+									<div className="why__fact" data-testid="why-fact">
+										<dt>Question</dt>
+										<dd>{explanation.question}</dd>
+									</div>
+									<div className="why__fact" data-testid="why-fact">
+										<dt>Execution</dt>
+										<dd className="code">{explanation.executionId ?? "Not recorded"}</dd>
+									</div>
+									<div className="why__fact" data-testid="why-fact">
+										<dt>Envelope</dt>
+										<dd className="code">
+											{explanation.kind} v{explanation.schemaVersion}
+										</dd>
+									</div>
+									<div className="why__fact" data-testid="why-fact">
+										<dt>Generated</dt>
+										<dd>{explanation.generatedAt}</dd>
+									</div>
+								</dl>
+							</details>
 						</div>
 					)}
 				</DialogBody>

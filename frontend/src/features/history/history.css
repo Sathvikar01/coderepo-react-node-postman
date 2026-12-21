@@ -84,17 +84,42 @@
 	white-space: nowrap;
 }
 
+/* Host before the path ("host/path"), muted, so two hosts with the same path differ. */
+.history__host {
+	color: var(--ink-faint);
+}
+
 .history__meta {
 	display: grid;
-	flex-shrink: 0;
+	flex-shrink: 1;
 	justify-items: end;
 	gap: 1px;
+	min-width: 0;
+	max-width: 50%;
 	font-size: var(--text-xs);
 }
 
+.history__status-line {
+	display: flex;
+	gap: var(--space-1);
+	align-items: baseline;
+	justify-content: flex-end;
+	max-width: 100%;
+	min-width: 0;
+}
+
 .history__status {
+	flex-shrink: 0;
 	font-weight: var(--weight-semibold);
 	white-space: nowrap;
+}
+
+/* Outcome word shrinks first and truncates; the status code stays whole. */
+.history__outcome {
+	flex-shrink: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .history__status--ok {
@@ -118,7 +143,10 @@
 }
 
 .history__time {
+	max-width: 100%;
+	overflow: hidden;
 	color: var(--ink-soft);
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 

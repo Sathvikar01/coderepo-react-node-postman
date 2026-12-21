@@ -26,7 +26,7 @@ import {
 	Skeleton,
 	statusTone,
 } from "../../shared/ui/index.js";
-import { OUTCOME_LABELS, relativeTime } from "../../shared/utils/format.js";
+import { formatDuration, OUTCOME_LABELS, relativeTime } from "../../shared/utils/format.js";
 import { canInvestigateHistoryItem } from "../execution-intelligence/investigation-model.js";
 import { historyApi } from "./history.api.js";
 import { historyEmptyMessage } from "./history-view.js";
@@ -44,24 +44,42 @@ const OUTCOME_TONE = {
 	decode_error: "fail",
 };
 
-/** Path and query of a display URL; the URL itself when it does not parse (for example with variables). */
-function pathOf(displayUrl) {
-	if (!displayUrl) return "";
+/** Host and path+query of a display URL; no host and the URL itself when it does not parse (for example with variables). */
+function urlParts(displayUrl) {
+	if (!displayUrl) return { host: "", path: "" };
 	try {
 		const url = new URL(displayUrl);
-		return `${url.pathname}${url.search}`;
+		return { host: url.host, path: `${url.pathname}${url.search}` };
 	} catch {
-		return displayUrl;
+		return { host: "", path: displayUrl };
 	}
 }
 
-/** Status code when one was received, otherwise the outcome word. */
+function pathOf(displayUrl) {
+	return urlParts(displayUrl).path;
+}
+
+/**
+ * Status code when one was received, and the outcome word when it is not a plain
+ * completed response, so "200 · Too large" differs from a clean 200.
+ */
 function RowStatus({ item }) {
+	const outcomeLabel = item.outcome && item.outcome !== "response" ? (OUTCOME_LABELS[item.outcome] ?? item.outcome) : "";
+	const outcomeTone = OUTCOME_TONE[item.outcome] ?? "neutral";
 	if (item.statusCode) {
-		return <span className={`history__status history__status--${statusTone(item.statusCode)} num`}>{item.statusCode}</span>;
+		return (
+			<span className="history__status-line" title={outcomeLabel ? `${item.statusCode} · ${outcomeLabel}` : undefined}>
+				<span className={`history__status history__status--${statusTone(item.statusCode)} num`}>{item.statusCode}</span>
+				{outcomeLabel && <span className={`history__status history__outcome history__status--${outcomeTone}`}>{outcomeLabel}</span>}
+			</span>
+		);
 	}
-	const tone = OUTCOME_TONE[item.outcome] ?? "neutral";
-	return <span className={`history__status history__status--${tone}`}>{OUTCOME_LABELS[item.outcome] ?? item.outcome ?? "No status"}</span>;
+	const label = outcomeLabel || (item.outcome === "response" ? OUTCOME_LABELS.response : "No status");
+	return (
+		<span className="history__status-line" title={label}>
+			<span className={`history__status history__outcome history__status--${outcomeTone}`}>{label}</span>
+		</span>
+	);
 }
 
 export function HistoryPanel({ compareBaseId, onAnalyze, onCompare, onDelete, onInvestigate, onOpen, onResend, onSaveAs, onWhy, onClear, refreshToken }) {
@@ -245,8 +263,10 @@ export function HistoryPanel({ compareBaseId, onAnalyze, onCompare, onDelete, on
 					<ul className="history__list">
 						{items.map((item) => {
 							const isBase = compareBaseId === item.executionId;
-							const path = pathOf(item.displayUrl);
+							const { host, path } = urlParts(item.displayUrl);
 							const title = item.name || path || "Untitled";
+							const subPath = item.name ? path : "";
+							const duration = item.durationMs != null ? formatDuration(item.durationMs) : "";
 							return (
 								<li className={`navrow history__row${isBase ? " is-selected" : ""}`} data-testid="history-item" key={item.executionId}>
 									<button
@@ -258,12 +278,20 @@ export function HistoryPanel({ compareBaseId, onAnalyze, onCompare, onDelete, on
 										<MethodTag className="history__method" method={item.method ?? "?"} />
 										<span className="history__text">
 											<span className="navrow__title history__title">{title}</span>
-											{item.name && path && <span className="history__path">{path}</span>}
+											{(host || subPath) && (
+												<span className="history__path">
+													{host && <span className="history__host">{host}</span>}
+													{subPath}
+												</span>
+											)}
 										</span>
 										<span className="history__meta">
 											{isBase && <Badge tone="info">Base</Badge>}
 											<RowStatus item={item} />
-											<span className="history__time">{relativeTime(item.startedAt)}</span>
+											<span className="history__time">
+												{duration && <span className="num">{duration} · </span>}
+												{relativeTime(item.startedAt)}
+											</span>
 										</span>
 									</button>
 									<span className="navrow__actions">

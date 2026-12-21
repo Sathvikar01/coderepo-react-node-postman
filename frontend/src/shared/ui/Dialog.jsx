@@ -71,9 +71,10 @@ export function FullscreenView({ onClose, className = "", label = null, children
 
 /**
  * Title row. `meta` sits under the title (identifiers, revision, timestamps).
- * `actions` sit before the close button.
+ * `actions` sit before the close button. `closeDisabled` locks the close button
+ * while an action runs.
  */
-export function DialogHeader({ title, description = null, meta = null, actions = null, icon: Glyph = null }) {
+export function DialogHeader({ title, description = null, meta = null, actions = null, icon: Glyph = null, closeDisabled = false }) {
 	const { titleId, onClose } = use(DialogContext);
 	return (
 		<header className="overlay__header">
@@ -91,7 +92,7 @@ export function DialogHeader({ title, description = null, meta = null, actions =
 			</div>
 			<div className="overlay__actions">
 				{actions}
-				{onClose && <IconButton icon={X} label="Close" onClick={onClose} />}
+				{onClose && <IconButton disabled={closeDisabled} icon={X} label="Close" onClick={onClose} />}
 			</div>
 		</header>
 	);
