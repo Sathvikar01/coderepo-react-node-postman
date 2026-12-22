@@ -92,3 +92,16 @@ describe("event/response ordering", () => {
 		expect(decision).toBe(RESOURCE_EVENT.NOTICE);
 	});
 });
+
+describe("events that come again after a reload", () => {
+	const event = { action: "collection.updated", resourceId: "c1", originClientId: "other", revision: 4 };
+	test("a revision that is already on the screen is not news", () => {
+		expect(classifyResourceEvent(event, { clientOrigin: "me", seen: 4 })).toBe(RESOURCE_EVENT.IGNORE);
+		expect(classifyResourceEvent(event, { clientOrigin: "me", dirty: true, seen: 9 })).toBe(RESOURCE_EVENT.IGNORE);
+	});
+	test("a newer or unknown revision still is", () => {
+		expect(classifyResourceEvent(event, { clientOrigin: "me", seen: 3 })).toBe(RESOURCE_EVENT.APPLY);
+		expect(classifyResourceEvent(event, { clientOrigin: "me", dirty: true, seen: 0 })).toBe(RESOURCE_EVENT.NOTICE);
+		expect(classifyResourceEvent({ ...event, revision: null }, { clientOrigin: "me", seen: 9 })).toBe(RESOURCE_EVENT.APPLY);
+	});
+});

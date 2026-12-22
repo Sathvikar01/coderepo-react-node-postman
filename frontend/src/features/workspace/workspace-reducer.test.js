@@ -340,6 +340,16 @@ describe("collection reconciliation", () => {
 		expect(tab.dirty).toBe(true);
 	});
 
+	test("collection/reconciled with a base moves only the drafts that knew that base", () => {
+		const base = createInitialState();
+		const tab = (id, dirty, collectionRevision) => ({ id, dirty, collectionId: "col-1", collectionName: "Orders", collectionRevision });
+		const state = workspaceReducer(
+			{ ...base, tabs: [tab("clean", false, 3), tab("current", true, 4), tab("stale", true, 3)] },
+			{ type: "collection/reconciled", collectionId: "col-1", name: "Orders", revision: 5, from: 4 },
+		);
+		expect(state.tabs.map((item) => item.collectionRevision)).toEqual([5, 5, 3]);
+	});
+
 	test("collection/reconciled leaves other collections alone", () => {
 		let state = createInitialState();
 		const opened = openTab(state, request({ id: "req-1" }));

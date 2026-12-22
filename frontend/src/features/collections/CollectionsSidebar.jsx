@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	ArrowDown,
 	ArrowUp,
@@ -18,8 +18,21 @@ import {
 	Trash2,
 } from "lucide-react";
 import { Button, ConfirmDialog, EmptyState, IconButton, Menu, MethodTag, SearchInput, Skeleton, Spinner } from "../../shared/ui/index.js";
+import { moveRequestToFolder, requestPosition } from "./collection-edit.js";
+import { orderCollections, stepTarget } from "./tree-drag.js";
+import { useTreeDrag } from "./useTreeDrag.jsx";
 
 const cx = (...parts) => parts.filter(Boolean).join(" ");
+
+const MOVE_KEYS = "Alt+ArrowUp Alt+ArrowDown";
+
+/** A name that does not fit gets a tooltip with the full text. */
+function showFullName(event) {
+	const title = event.currentTarget.querySelector(".navrow__title");
+	if (!title) return;
+	if (title.scrollWidth > title.clientWidth) event.currentTarget.title = title.textContent;
+	else event.currentTarget.removeAttribute("title");
+}
 
 const includesQuery = (value, query) => String(value ?? "").toLowerCase().includes(query);
 
@@ -39,12 +52,29 @@ function Twisty({ busy = false, label, open, onToggle }) {
 	);
 }
 
-function RequestRow({ active, canWrite, depth, folders, onAskDelete, onDuplicate, onMove, onMoveToFolder, onOpen, request }) {
+function RequestRow({
+	active,
+	canMove,
+	canWrite,
+	collectionId,
+	depth,
+	folders,
+	isLast,
+	isFirst,
+	mark,
+	moving,
+	onAskDelete,
+	onDuplicate,
+	onMove,
+	onMoveToFolder,
+	onOpen,
+	request,
+}) {
 	const moveTargets = folders.filter((folder) => folder.id !== request.folderId);
 	const items = canWrite
 		? [
-				{ icon: ArrowUp, label: "Move up", onSelect: () => onMove(request.id, -1) },
-				{ icon: ArrowDown, label: "Move down", onSelect: () => onMove(request.id, 1) },
+				{ disabled: isFirst, icon: ArrowUp, label: "Move up", onSelect: () => onMove(-1) },
+				{ disabled: isLast, icon: ArrowDown, label: "Move down", onSelect: () => onMove(1) },
 				{ icon: Copy, label: "Duplicate request", onSelect: () => onDuplicate(request.id) },
 				...(request.folderId || moveTargets.length > 0 ? [{ separator: true }] : []),
 				...(request.folderId
@@ -60,18 +90,32 @@ function RequestRow({ active, canWrite, depth, folders, onAskDelete, onDuplicate
 			]
 		: [];
 	return (
-		<li data-testid="tree-request">
-			<div className={cx("navrow", "colnav__row", active && "is-selected")} data-testid="tree-row" style={{ "--colnav-depth": depth }}>
-				<span aria-hidden="true" className="colnav__spacer" />
+		<li
+			className={cx("colnav__node", moving && "is-moving")}
+			data-collection={collectionId}
+			data-drop={mark}
+			data-id={request.id}
+			data-kind="request"
+			data-method={request.method}
+			data-name={request.name}
+			data-testid="tree-request"
+		>
+			<div
+				className={cx("navrow", "colnav__row", "colnav__row--request", active && "is-selected")}
+				data-testid="tree-row"
+				style={{ "--colnav-depth": depth }}
+			>
 				<button
 					aria-current={active ? "true" : undefined}
+					aria-keyshortcuts={canMove ? MOVE_KEYS : undefined}
 					className="navrow__main colnav__main"
 					data-testid="tree-label"
 					type="button"
 					onClick={() => onOpen(request)}
+					onPointerEnter={showFullName}
 				>
 					<span className="colnav__method">
-						<MethodTag method={request.method} />
+						<MethodTag method={request.method} short />
 					</span>
 					<span className="navrow__title">{request.name}</span>
 				</button>
@@ -97,6 +141,8 @@ export function CollectionsSidebar({
 	collections,
 	collectionOrder,
 	loading,
+	onArrange,
+	onArrangeCollections,
 	onDeleteCollection,
 	onDeleteFolder,
 	onDeleteRequest,
@@ -105,9 +151,6 @@ export function CollectionsSidebar({
 	onEditCollection,
 	onExportCollection,
 	onDuplicateRequest,
-	onMoveFolder,
-	onMoveRequest,
-	onMoveRequestToFolder,
 	onNewCollection,
 	onNewFolder,
 	onOpenCollection,
@@ -116,7 +159,6 @@ export function CollectionsSidebar({
 	onOpenVersions,
 	onRenameCollection,
 	onRenameFolder,
-	onReorderCollection,
 	onRunCollection,
 	onRunFolder,
 	onTreeChange,
@@ -131,20 +173,13 @@ export function CollectionsSidebar({
 	const canExecute = can?.execute === true;
 	const needle = query.trim().toLowerCase();
 
-	const ordered = useMemo(() => {
-		const list = collections ?? [];
-		const byId = new Map(list.map((collection) => [String(collection._id), collection]));
-		const result = [];
-		for (const id of collectionOrder ?? []) {
-			const collection = byId.get(String(id));
-			if (collection) {
-				result.push(collection);
-				byId.delete(String(id));
-			}
-		}
-		for (const collection of byId.values()) result.push(collection);
-		return result;
-	}, [collectionOrder, collections]);
+	const canMove = canWrite && !needle;
+	const treeRef = useRef(null);
+	const before = useRef(null);
+	const focusAfter = useRef(null);
+	const [moved, setMoved] = useState("");
+
+	const ordered = useMemo(() => orderCollections(collections, collectionOrder), [collectionOrder, collections]);
 
 	const visible = useMemo(() => {
 		if (!needle) return ordered.map((collection) => ({ collection, matches: null }));
@@ -156,6 +191,90 @@ export function CollectionsSidebar({
 			})
 			.filter(Boolean);
 	}, [needle, ordered]);
+
+	/** Remember where each row is, so that the next render can slide the rows to their new places. */
+	const measure = () => {
+		before.current = new Map([...treeRef.current.querySelectorAll("[data-kind]")].map((node) => [node.dataset.id, node.getBoundingClientRect().top]));
+	};
+
+	useLayoutEffect(() => {
+		const tops = before.current;
+		before.current = null;
+		if (tops && treeRef.current && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+			const shifts = new Map();
+			for (const node of treeRef.current.querySelectorAll("[data-kind]")) {
+				const old = tops.get(node.dataset.id);
+				const shift = old === undefined ? 0 : old - node.getBoundingClientRect().top;
+				shifts.set(node, shift);
+				// A row in a folder already moves with the folder.
+				const own = shift - (shifts.get(node.parentElement.closest("[data-kind]")) ?? 0);
+				if (Math.abs(own) > 1) {
+					node.animate([{ transform: `translateY(${own}px)` }, { transform: "none" }], { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+				}
+			}
+		}
+		if (focusAfter.current) {
+			const row = treeRef.current?.querySelector(`[data-id="${CSS.escape(focusAfter.current)}"] .colnav__main`);
+			focusAfter.current = null;
+			row?.focus({ preventScroll: true });
+			row?.scrollIntoView({ block: "nearest" });
+		}
+	}, [ordered]);
+
+	const openFolder = (folderId) =>
+		onTreeChange((current) => ({ ...current, closedFolders: { ...current.closedFolders, [folderId]: false } }));
+
+	const arrange = (source, target, { keepFocus = false } = {}) => {
+		measure();
+		if (keepFocus) focusAfter.current = source.id;
+		if (target.order) {
+			onArrangeCollections(target.order);
+			setMoved(`Moved to ${target.order.indexOf(source.id) + 1} of ${target.order.length}.`);
+			return;
+		}
+		const next = onArrange(source.collectionId, target.edit);
+		if (!next) return;
+		if (source.kind === "folder") {
+			setMoved(`Moved to ${next.folders.findIndex((folder) => folder.id === source.id) + 1} of ${next.folders.length}.`);
+			return;
+		}
+		const { folderId } = next.requests.find((request) => request.id === source.id);
+		// A request that went into a closed folder must stay in view.
+		if (folderId && collapsedFolders[folderId]) openFolder(folderId);
+		setMoved(`Moved to ${requestPosition(next, source.id)}.`);
+	};
+
+	const step = (source, delta, options) => {
+		const target = stepTarget(source, delta, ordered);
+		if (target) arrange(source, target, options);
+	};
+
+	const { ghostNode, mark, onPointerDown, sourceId } = useTreeDrag({
+		collections: ordered,
+		enabled: canMove,
+		onDrop: arrange,
+		onHoverClosed: openFolder,
+		treeRef,
+	});
+	const markOf = (id) => (mark?.id === id ? mark.place : undefined);
+
+	// The tree shows the open request: once for each request, so a folder that the
+	// user closes after that stays closed.
+	const activeCollection = ordered.find((collection) => collection._id === activeCollectionId);
+	const activeRequest = activeCollection?.requests?.find((request) => request.id === activeRequestId);
+	const revealId = activeRequest && tree.revealed !== activeRequestId ? activeRequestId : null;
+	useEffect(() => {
+		if (!revealId) return;
+		onTreeChange((current) => ({
+			open: { ...current.open, [activeCollectionId]: true },
+			closedFolders: { ...current.closedFolders, ...(activeRequest.folderId ? { [activeRequest.folderId]: false } : {}) },
+			revealed: revealId,
+		}));
+	}, [activeCollectionId, activeRequest, onTreeChange, revealId]);
+	useEffect(() => {
+		if (!tree.revealed) return;
+		treeRef.current?.querySelector(`[data-id="${CSS.escape(tree.revealed)}"] .colnav__row`)?.scrollIntoView({ block: "nearest" });
+	}, [tree.revealed]);
 
 	const openCollection = (collection) => {
 		setOpening(collection._id);
@@ -175,6 +294,36 @@ export function CollectionsSidebar({
 	const toggleFolder = (folderId) =>
 		onTreeChange((current) => ({ ...current, closedFolders: { ...current.closedFolders, [folderId]: !current.closedFolders[folderId] } }));
 
+	const onTreeKeyDown = (event) => {
+		const row = event.target.closest?.(".colnav__main");
+		if (!row || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		const node = row.closest("[data-kind]");
+		const source = { kind: node.dataset.kind, id: node.dataset.id, collectionId: node.dataset.collection };
+		if (event.altKey) {
+			if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || !canMove) return;
+			event.preventDefault();
+			step(source, event.key === "ArrowUp" ? -1 : 1, { keepFocus: true });
+			return;
+		}
+		const rows = [...treeRef.current.querySelectorAll(".colnav__main")];
+		const twisty = node.querySelector(":scope > .colnav__row > .colnav__twisty");
+		const isOpen = twisty?.getAttribute("aria-expanded") === "true";
+		let next = null;
+		if (event.key === "ArrowDown") next = rows[rows.indexOf(row) + 1];
+		else if (event.key === "ArrowUp") next = rows[rows.indexOf(row) - 1];
+		else if (event.key === "Home") next = rows[0];
+		else if (event.key === "End") next = rows.at(-1);
+		else if (event.key === "ArrowRight" && twisty) {
+			if (isOpen) next = rows[rows.indexOf(row) + 1];
+			else twisty.click();
+		} else if (event.key === "ArrowLeft") {
+			if (isOpen) twisty.click();
+			else next = node.parentElement.closest("[data-kind]")?.querySelector(".colnav__main");
+		} else return;
+		event.preventDefault();
+		next?.focus();
+	};
+
 	const collectionItems = (collection, index) => [
 		...(canExecute ? [{ icon: Play, label: "Run collection", onSelect: () => onRunCollection(collection) }] : []),
 		{ icon: BookOpen, label: "Open docs", onSelect: () => onOpenDocs(collection) },
@@ -188,12 +337,12 @@ export function CollectionsSidebar({
 					{ icon: Copy, label: "Duplicate collection", onSelect: () => onDuplicateCollection(collection) },
 					{ icon: SlidersHorizontal, label: "Edit defaults", onSelect: () => onEditCollection(collection) },
 					{ separator: true },
-					{ disabled: index === 0, icon: ArrowUp, label: "Move up", onSelect: () => onReorderCollection(collection._id, -1) },
+					{ disabled: index === 0, icon: ArrowUp, label: "Move up", onSelect: () => step({ kind: "collection", id: collection._id }, -1) },
 					{
 						disabled: index === ordered.length - 1,
 						icon: ArrowDown,
 						label: "Move down",
-						onSelect: () => onReorderCollection(collection._id, 1),
+						onSelect: () => step({ kind: "collection", id: collection._id }, 1),
 					},
 					{ separator: true },
 					{ icon: Trash2, label: "Delete collection", tone: "danger", onSelect: () => onDeleteCollection(collection) },
@@ -210,12 +359,12 @@ export function CollectionsSidebar({
 						...(canExecute ? [{ separator: true }] : []),
 						{ icon: Pencil, label: "Rename folder", onSelect: () => onRenameFolder(collection, folder) },
 						{ icon: Copy, label: "Duplicate folder", onSelect: () => onDuplicateFolder(collection, folder) },
-						{ disabled: position === 0, icon: ArrowUp, label: "Move folder up", onSelect: () => onMoveFolder(collection, folder.id, -1) },
+						{ disabled: position === 0, icon: ArrowUp, label: "Move folder up", onSelect: () => step({ kind: "folder", id: folder.id, collectionId: collection._id }, -1) },
 						{
 							disabled: position === folders.length - 1,
 							icon: ArrowDown,
 							label: "Move folder down",
-							onSelect: () => onMoveFolder(collection, folder.id, 1),
+							onSelect: () => step({ kind: "folder", id: folder.id, collectionId: collection._id }, 1),
 						},
 						{ separator: true },
 						{ icon: Trash2, label: "Delete folder", tone: "danger", onSelect: () => onDeleteFolder(collection, folder) },
@@ -225,18 +374,26 @@ export function CollectionsSidebar({
 	};
 
 	const renderRequests = (collection, folders, list, depth) =>
-		list.map((request) => (
+		list.map((request, index) => (
 			<RequestRow
 				active={activeRequestId === request.id}
+				canMove={canMove}
 				canWrite={canWrite}
+				collectionId={collection._id}
 				depth={depth}
 				folders={folders}
+				isFirst={index === 0 && (depth === 1 ? folders.length === 0 : request.folderId === folders[0]?.id)}
+				isLast={index === list.length - 1 && depth === 1}
 				key={request.id}
+				mark={markOf(request.id)}
+				moving={sourceId === request.id}
 				request={request}
 				onAskDelete={(item) => setPendingDelete({ collection, request: item })}
 				onDuplicate={(id) => onDuplicateRequest(collection, id)}
-				onMove={(id, delta) => onMoveRequest(collection, id, delta)}
-				onMoveToFolder={(id, folderId) => onMoveRequestToFolder(collection, id, folderId)}
+				onMove={(delta) => step({ kind: "request", id: request.id, collectionId: collection._id }, delta)}
+				onMoveToFolder={(id, folderId) =>
+					arrange({ kind: "request", id, collectionId: collection._id }, { edit: (item) => moveRequestToFolder(item, id, folderId) })
+				}
 				onOpen={(item) => onOpenRequest(collection, item)}
 			/>
 		));
@@ -261,14 +418,31 @@ export function CollectionsSidebar({
 					const folderOpen = filtering || !collapsedFolders[folder.id];
 					const items = folderItems(collection, folder, folders);
 					return (
-						<li key={folder.id}>
+						<li
+							className={cx("colnav__node", sourceId === folder.id && "is-moving")}
+							data-collection={collection._id}
+							data-drop={markOf(folder.id)}
+							data-id={folder.id}
+							data-kind="folder"
+							data-name={folder.name}
+							data-open={folderOpen}
+							key={folder.id}
+						>
 							<div className="navrow colnav__row" data-testid="tree-row" style={{ "--colnav-depth": 1 }}>
 								<Twisty
 									label={`${folderOpen ? "Collapse" : "Expand"} ${folder.name}`}
 									open={folderOpen}
 									onToggle={() => toggleFolder(folder.id)}
 								/>
-								<button className="navrow__main colnav__main" data-testid="tree-label" type="button" onClick={() => toggleFolder(folder.id)}>
+								<button
+									aria-expanded={folderOpen}
+									aria-keyshortcuts={canMove ? MOVE_KEYS : undefined}
+									className="navrow__main colnav__main"
+									data-testid="tree-label"
+									type="button"
+									onClick={() => toggleFolder(folder.id)}
+									onPointerEnter={showFullName}
+								>
 									<Folder aria-hidden="true" className="colnav__icon" size={14} strokeWidth={1.75} />
 									<span className="navrow__title">{folder.name}</span>
 									<span className="navrow__meta num">{inside.length}</span>
@@ -337,14 +511,29 @@ export function CollectionsSidebar({
 		);
 	} else {
 		body = (
-			<ul aria-label="Collections" className="colnav__list colnav__tree" role="list">
+			<ul
+				aria-label="Collections"
+				className="colnav__list colnav__tree"
+				ref={treeRef}
+				role="list"
+				onKeyDown={onTreeKeyDown}
+				onPointerDown={onPointerDown}
+			>
 				{visible.map(({ collection, matches }) => {
 					const index = ordered.indexOf(collection);
 					const open = (matches !== null && matches.length > 0) || (expanded[collection._id] ?? false);
 					const count = Array.isArray(collection.requests) ? collection.requests.length : null;
 					const items = collectionItems(collection, index);
 					return (
-						<li key={collection._id}>
+						<li
+							className={cx("colnav__node", sourceId === collection._id && "is-moving")}
+							data-collection={collection._id}
+							data-drop={markOf(collection._id)}
+							data-id={collection._id}
+							data-kind="collection"
+							data-name={collection.name}
+							key={collection._id}
+						>
 							<div
 								className={cx("navrow", "colnav__row", "colnav__row--collection", activeCollectionId === collection._id && "is-current")}
 								data-testid="tree-row"
@@ -356,7 +545,14 @@ export function CollectionsSidebar({
 									open={open}
 									onToggle={() => toggleCollection(collection)}
 								/>
-								<button className="navrow__main colnav__main" data-testid="tree-label" type="button" onClick={() => openCollection(collection)}>
+								<button
+									aria-keyshortcuts={canMove ? MOVE_KEYS : undefined}
+									className="navrow__main colnav__main"
+									data-testid="tree-label"
+									type="button"
+									onClick={() => openCollection(collection)}
+									onPointerEnter={showFullName}
+								>
 									<span className="navrow__title colnav__name">{collection.name}</span>
 									{count !== null && <span className="navrow__meta num">{count}</span>}
 								</button>
@@ -388,6 +584,10 @@ export function CollectionsSidebar({
 				</div>
 			)}
 			<div className="navpanel__body">{body}</div>
+			<p aria-live="polite" className="sr-only">
+				{moved}
+			</p>
+			{ghostNode}
 			{!canWrite && ordered.length > 0 && (
 				<p className="navpanel__footer">Your role can open and inspect collections, but not change them.</p>
 			)}

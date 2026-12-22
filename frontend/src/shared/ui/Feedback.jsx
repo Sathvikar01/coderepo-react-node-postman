@@ -111,10 +111,25 @@ export function Verdict({ state, label = null, size = "md", className = "", ...r
 }
 
 /** HTTP method as colored code text. */
-export function MethodTag({ method = "GET", className = "" }) {
+const SHORT_METHODS = { DELETE: "DEL", OPTIONS: "OPT" };
+
+/** `short` is for narrow columns: long methods get an abbreviation, with the full name for screen readers. */
+export function MethodTag({ method = "GET", className = "", short = false }) {
 	const value = String(method || "GET").toUpperCase();
 	const known = ["GET", "POST", "PUT", "PATCH", "DELETE"].includes(value) ? value.toLowerCase() : "other";
-	return <span className={cx("method", `method--${known}`, className)}>{value}</span>;
+	const shown = short ? (SHORT_METHODS[value] ?? (value.length > 5 ? `${value.slice(0, 4)}…` : value)) : value;
+	return (
+		<span className={cx("method", `method--${known}`, className)} title={shown === value ? undefined : value}>
+			{shown === value ? (
+				value
+			) : (
+				<>
+					<span aria-hidden="true">{shown}</span>
+					<span className="sr-only">{value}</span>
+				</>
+			)}
+		</span>
+	);
 }
 
 export function statusTone(status) {

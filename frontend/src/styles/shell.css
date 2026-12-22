@@ -252,6 +252,43 @@
 	display: none;
 }
 
+.navigator {
+	position: relative;
+}
+
+.navigator__resize {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 1;
+	width: 7px;
+	cursor: col-resize;
+	touch-action: none;
+}
+
+.navigator__resize::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: 2px;
+	background: var(--signal);
+	opacity: 0;
+	transition: opacity var(--dur-fast) ease;
+}
+
+.navigator__resize:hover::before,
+.navigator__resize:active::before,
+.navigator__resize:focus-visible::before {
+	opacity: 1;
+}
+
+.navigator__resize:focus-visible {
+	outline: none;
+}
+
 .navigator__readonly {
 	margin: var(--space-2) var(--space-3) 0;
 }
@@ -965,6 +1002,10 @@
 	.shell,
 	.shell[data-nav="closed"] {
 		grid-template-columns: var(--rail-w) 0 minmax(0, 1fr);
+	}
+
+	.navigator__resize {
+		display: none;
 	}
 
 	.navigator {

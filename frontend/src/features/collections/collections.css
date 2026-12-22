@@ -6,12 +6,48 @@
 	list-style: none;
 }
 
-.colnav__row {
-	padding-left: calc(var(--space-1) + var(--colnav-depth, 0) * var(--space-4));
+.colnav__node {
+	position: relative;
 }
 
-.colnav__twisty,
-.colnav__spacer {
+.colnav__row {
+	--row-surface: var(--sheet);
+	gap: 0;
+	padding: 0 var(--space-2) 0 calc(var(--colnav-depth, 0) * var(--space-4));
+}
+
+/* A request has no twisty: its method starts below the chevron of its parent. */
+.colnav__row--request {
+	padding-left: calc(5px + var(--colnav-depth, 0) * var(--space-4));
+}
+
+.colnav__row.is-selected {
+	--row-surface: var(--sheet-selected);
+}
+
+/* The menu button lies over the end of the row, so a name can use the full width. */
+@media (hover: hover) and (pointer: fine) {
+	.colnav__row:hover:not(.is-selected) {
+		--row-surface: var(--sheet-hover);
+	}
+
+	.colnav__row .navrow__actions {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		padding: 0 var(--space-1) 0 var(--space-5);
+		border-radius: 0 var(--radius-control) var(--radius-control) 0;
+		background: linear-gradient(to right, transparent, var(--row-surface) var(--space-4));
+	}
+
+	.colnav__row:not(:hover) .navrow__actions:not(:focus-within, :has([aria-expanded="true"])) {
+		opacity: 0;
+		pointer-events: none;
+	}
+}
+
+.colnav__twisty {
 	display: inline-grid;
 	flex-shrink: 0;
 	place-items: center;
@@ -40,8 +76,7 @@
 }
 
 @media (pointer: coarse) {
-	.colnav__twisty,
-	.colnav__spacer {
+	.colnav__twisty {
 		width: 40px;
 	}
 }
@@ -68,7 +103,13 @@
 	display: inline-flex;
 	flex-shrink: 0;
 	justify-content: flex-start;
-	min-width: 52px;
+	width: 36px;
+}
+
+.colnav__method .method {
+	min-width: 0;
+	font-size: 11px;
+	letter-spacing: 0;
 }
 
 .colnav__row--collection .colnav__name {
@@ -81,13 +122,100 @@
 
 .colnav__hint {
 	margin: 0;
-	padding: var(--space-1) var(--space-2) var(--space-2) calc(var(--space-1) + 24px + var(--colnav-depth, 0) * var(--space-4));
+	padding: var(--space-1) var(--space-2) var(--space-2) calc(5px + var(--colnav-depth, 0) * var(--space-4));
 	color: var(--ink-faint);
 	font-size: var(--text-xs);
 }
 
 .colnav__state {
 	padding: var(--space-2);
+}
+
+/* Drag to reorder */
+
+.colnav__node.is-moving > .colnav__row {
+	opacity: 0.4;
+}
+
+.colnav__node[data-drop="before"]::before,
+.colnav__node[data-drop="after"]::after {
+	content: "";
+	position: absolute;
+	right: var(--space-1);
+	left: calc(5px + var(--colnav-drop-indent, 0px));
+	z-index: 2;
+	height: 2px;
+	border-radius: var(--radius-round);
+	background: var(--signal);
+	box-shadow: 0 0 0 1px var(--sheet);
+	pointer-events: none;
+}
+
+.colnav__node[data-drop="before"]::before {
+	top: -1px;
+}
+
+.colnav__node[data-drop="after"]::after {
+	bottom: -1px;
+}
+
+/* The line starts where the row will start. */
+.colnav__node .colnav__node {
+	--colnav-drop-indent: var(--space-4);
+}
+
+.colnav__node .colnav__node .colnav__node {
+	--colnav-drop-indent: calc(2 * var(--space-4));
+}
+
+.colnav__node[data-drop="into"] > .colnav__row {
+	background: var(--signal-soft);
+	box-shadow: inset 0 0 0 1px var(--signal);
+}
+
+.treeghost {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: var(--z-toast);
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	max-width: 280px;
+	padding: var(--space-1) var(--space-3);
+	border: 1px solid var(--rule-strong);
+	border-radius: var(--radius-control);
+	background: var(--sheet);
+	box-shadow: var(--shadow-overlay);
+	color: var(--ink);
+	font-size: var(--text-sm);
+	pointer-events: none;
+}
+
+.treeghost > span:last-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.treeghost .method {
+	min-width: 0;
+}
+
+/* While a row moves, only the drop mark tells where it goes. */
+:root[data-dragging] .colnav__row:hover:not(.is-selected) {
+	--row-surface: var(--sheet);
+	background: transparent;
+}
+
+:root[data-dragging] .colnav__row .navrow__actions {
+	visibility: hidden;
+}
+
+:root[data-dragging],
+:root[data-dragging] * {
+	cursor: grabbing !important;
+	user-select: none;
 }
 
 /* Dialogs */

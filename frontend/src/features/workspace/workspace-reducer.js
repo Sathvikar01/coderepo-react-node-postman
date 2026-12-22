@@ -139,11 +139,15 @@ export function workspaceReducer(state, action) {
 					error: active ? tab.error : (action.result.error ?? null),
 				};
 			});
+		// This client saved the collection. `from` is the revision it saved on: a dirty
+		// tab with an older base has not seen a collaborator's change, so it keeps that
+		// base and its next save meets the server's 409.
 		case "collection/reconciled":
 			return {
 				...state,
 				tabs: state.tabs.map((tab) =>
-					tab.collectionId === action.collectionId
+					tab.collectionId === action.collectionId &&
+					(action.from === undefined || !tab.dirty || tab.collectionRevision === action.from)
 						? { ...tab, collectionName: action.name, collectionRevision: action.revision }
 						: tab,
 				),

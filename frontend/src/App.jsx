@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { WorkspaceLogin } from "./features/auth/WorkspaceLogin.jsx";
 import { authApi } from "./features/auth/auth.api.js";
 import { CollectionsSidebar } from "./features/collections/CollectionsSidebar.jsx";
 import { collectionApi } from "./features/collections/collection.api.js";
+import { createMoveQueue } from "./features/collections/move-queue.js";
+import { orderCollections } from "./features/collections/tree-drag.js";
 import { useTreeState } from "./features/collections/tree-state.js";
 import { CollectionRunnerDialog } from "./features/collection-runner/CollectionRunnerDialog.jsx";
 import { CookiePanel } from "./features/cookies/CookiePanel.jsx";
@@ -14,9 +16,6 @@ import {
 	duplicateFolder,
 	duplicateRequest,
 	hasRequest,
-	moveFolder,
-	moveRequest,
-	moveRequestToFolder,
 	removeRequest,
 	renameFolder,
 	updateRequest,
@@ -122,7 +121,7 @@ import {
 } from "./features/workspace/workspace-workflow.js";
 import { WorkspaceDialogs } from "./features/workspace/WorkspaceDialogs.jsx";
 import { RemoteChangeBanner } from "./features/versions/RemoteChangeBanner.jsx";
-import { classifyResourceEvent, isOwnSessionEvent, RESOURCE_EVENT } from "./features/versions/event-reconciliation.js";
+import { classifyResourceEvent, RESOURCE_EVENT } from "./features/versions/event-reconciliation.js";
 import { useWorkspaceEvents } from "./features/versions/useWorkspaceEvents.js";
 import { VersionsDialog } from "./features/versions/VersionsDialog.jsx";
 import { WorkspaceHeader } from "./features/workspace/WorkspaceHeader.jsx";
@@ -132,6 +131,7 @@ import { workspaceApi } from "./features/workspaces/workspace.api.js";
 import { resolveCapabilities } from "./features/workspaces/workspace-permissions.js";
 import { TracerMark } from "./shared/components/TracerBrand.jsx";
 import { useRovingTabs } from "./shared/hooks/useRovingTabs.js";
+import { usePanelWidth } from "./shared/hooks/usePanelWidth.js";
 import { useSplitPane } from "./shared/hooks/useSplitPane.js";
 
 const RAIL_PANELS = [
@@ -243,6 +243,7 @@ export default function App() {
 	};
 	const splitContainer = useRef(null);
 	const split = useSplitPane(splitContainer);
+	const navigatorPanel = usePanelWidth("tracer:navigator-width", { min: 240, max: 520 });
 	const toastTimers = useRef(new Set());
 	const focusTabAfterClose = useRef(false);
 	const maxTabs = executionPolicy?.maxOpenTabs ?? MAX_TABS;
@@ -263,7 +264,8 @@ export default function App() {
 
 	const toast = useCallback((message, tone = "info") => {
 		const id = crypto.randomUUID();
-		setToasts((current) => [...current, { id, message, tone }]);
+		// The same message again replaces the first one, and a burst never fills the screen.
+		setToasts((current) => [...current.filter((item) => item.message !== message).slice(-3), { id, message, tone }]);
 		const timer = setTimeout(() => {
 			toastTimers.current.delete(timer);
 			// Mark the toast as leaving first, so it can slide out before removal.
@@ -720,10 +722,14 @@ export default function App() {
 				}
 				return;
 			}
+			const dirtyTabs = state.tabs.filter((tab) => tab.collectionId === event.resourceId && tab.dirty);
+			const shown = collectionsNow.current.find((item) => item._id === event.resourceId)?.revision ?? 0;
 			const decision = classifyResourceEvent(event, {
 				clientOrigin: ownClientOrigin,
-				dirty: state.tabs.some((tab) => tab.collectionId === event.resourceId && tab.dirty),
+				dirty: dirtyTabs.length > 0,
+				seen: Math.min(shown, ...dirtyTabs.map((tab) => tab.collectionRevision ?? 0)),
 			});
+			if (decision === RESOURCE_EVENT.IGNORE) return;
 			// This session's own save response is already the source of truth for the
 			// originating tab; treating its echo as a collaborator change falsely marks
 			// the draft stale (event-before-response) or double-applies it.
@@ -752,7 +758,8 @@ export default function App() {
 			}
 			// The mutation response already reconciled this session's own write; only
 			// another session's change should reload and announce.
-			if (isOwnSessionEvent(event, ownClientOrigin)) return;
+			const seen = environments.find((item) => item._id === event.resourceId)?.revision;
+			if (classifyResourceEvent(event, { clientOrigin: ownClientOrigin, seen }) !== RESOURCE_EVENT.APPLY) return;
 			await refreshEnvironments();
 			if (action === "environment.updated" || action === "environment.restored") {
 				toast(`${event.actorName ?? "A collaborator"} updated the environment${event.revision ? ` · v${event.revision}` : ""}.`, "info");
@@ -812,9 +819,12 @@ export default function App() {
 	const openCollection = useCallback(
 		async (summary) => {
 			try {
+				// Moves that are not saved yet must not disappear from the tree.
+				await moveQueue.current?.flush(summary._id).catch(() => null);
 				const aggregate = await collectionApi.get(summary._id);
 				setCollections((current) => current.map((item) => (item._id === aggregate._id ? aggregate : item)));
-				dispatch({ type: "collection/reconciled", collectionId: aggregate._id, name: aggregate.name, revision: aggregate.revision });
+				// This can bring a collaborator's change, so a dirty draft keeps its own base revision.
+				dispatch({ type: "collection/remote-updated", collectionId: aggregate._id, name: aggregate.name, revision: aggregate.revision });
 				return aggregate;
 			} catch (error) {
 				toast(error.message, "error");
@@ -1122,7 +1132,7 @@ export default function App() {
 		const created = await collectionApi.create(input);
 		const aggregate = await collectionApi.get(created._id);
 		setCollections((current) => [...current, aggregate]);
-		savePreferences({ collectionOrder: [...state.collectionOrder, aggregate._id] });
+		savePreferences({ collectionOrder: [...orderCollections(collections, state.collectionOrder), aggregate].map((item) => item._id).slice(0, 100) });
 		return aggregate;
 	};
 
@@ -1143,8 +1153,8 @@ export default function App() {
 		}
 	};
 
-	const applyAggregate = async (collection, aggregate, { keepDraft = false, successMessage } = {}) => {
-		const updated = await collectionApi.update(collection._id, collection.revision, {
+	const putAggregate = (aggregate, revision) =>
+		collectionApi.update(aggregate._id, revision, {
 			name: aggregate.name,
 			description: aggregate.description ?? "",
 			variables: aggregate.variables ?? [],
@@ -1152,8 +1162,65 @@ export default function App() {
 			folders: aggregate.folders ?? [],
 			requests: aggregate.requests ?? [],
 		});
+
+	// A move in the tree shows at once and is saved behind the screen.
+	const collectionsNow = useRef(collections);
+	useLayoutEffect(() => {
+		collectionsNow.current = collections;
+	}, [collections]);
+	const moveQueue = useRef(null);
+	moveQueue.current ??= createMoveQueue({
+		save: putAggregate,
+		onSaved: (saved, { from, pending }) => {
+			setCollections((current) =>
+				current.map((item) => (item._id === saved._id ? (pending ? { ...item, revision: saved.revision } : saved) : item)),
+			);
+			dispatch({ type: "collection/reconciled", collectionId: saved._id, name: saved.name, revision: saved.revision, from });
+		},
+		onFailed: async (collectionId, error) => {
+			const conflict = error.code === "COLLECTION_REVISION_CONFLICT";
+			toast(
+				conflict ? "This collection changed elsewhere. Tracer loaded the latest version. Do the move again." : `The move was not saved. ${error.message}`,
+				"error",
+			);
+			try {
+				const fresh = await collectionApi.get(collectionId);
+				setCollections((current) => current.map((item) => (item._id === fresh._id ? fresh : item)));
+				dispatch({ type: "collection/remote-updated", collectionId: fresh._id, name: fresh.name, revision: fresh.revision });
+			} catch {
+				// The toast already tells that the move was not saved.
+			}
+		},
+	});
+
+	const arrangeTree = (collectionId, edit) => {
+		const collection = collectionsNow.current.find((item) => item._id === collectionId);
+		const next = collection ? edit(collection) : collection;
+		if (!next || next === collection) return null;
+		collectionsNow.current = collectionsNow.current.map((item) => (item._id === collectionId ? next : item));
+		setCollections(collectionsNow.current);
+		moveQueue.current.push(next);
+		return next;
+	};
+
+	const arrangeCollections = async (order) => {
+		const preferences = { activeEnvironmentId: state.activeEnvironmentId, collectionOrder: order };
+		dispatch({ type: "preferences/set", preferences });
+		try {
+			await profileApi.updatePreferences({ collectionOrder: order.slice(0, 100) });
+		} catch (error) {
+			dispatch({ type: "preferences/set", preferences: { ...preferences, collectionOrder: state.collectionOrder } });
+			toast(`The new order was not saved. ${error.message}`, "error");
+		}
+	};
+
+	const applyAggregate = async (collection, aggregate, { keepDraft = false, successMessage } = {}) => {
+		// The aggregate already has the moves that wait here; only its revision is behind.
+		const moved = await moveQueue.current.flush(collection._id);
+		const from = moved?.revision ?? collection.revision;
+		const updated = await putAggregate({ ...aggregate, _id: collection._id }, from);
 		setCollections((current) => current.map((item) => (item._id === updated._id ? updated : item)));
-		dispatch({ type: "collection/reconciled", collectionId: updated._id, name: updated.name, revision: updated.revision });
+		dispatch({ type: "collection/reconciled", collectionId: updated._id, name: updated.name, revision: updated.revision, from });
 		if (!keepDraft) setDialog(null);
 		setDialogError("");
 		if (successMessage) toast(successMessage);
@@ -1204,16 +1271,12 @@ export default function App() {
 			// The draft carries the revision it was based on. A clean tab tracks the
 			// tip, so this equals the sidebar revision; a stale dirty draft sends its
 			// older base and meets the server's attributed 409 — no silent merge.
-			const result = await collectionApi.update(collection._id, activeTab.collectionRevision ?? collection.revision, {
-				name: collection.name,
-				description: collection.description ?? "",
-				variables: collection.variables ?? [],
-				auth: collection.auth ?? { mode: "none" },
-				folders: collection.folders ?? [],
-				requests: updateRequest(collection, saveRequest).requests,
-			});
+			const moved = await moveQueue.current.flush(collection._id);
+			let base = activeTab.collectionRevision ?? collection.revision;
+			if (moved && moved.from === base) base = moved.revision;
+			const result = await putAggregate(updateRequest(collection, saveRequest), base);
 			setCollections((current) => current.map((item) => (item._id === result._id ? result : item)));
-			dispatch({ type: "collection/reconciled", collectionId: result._id, name: result.name, revision: result.revision });
+			dispatch({ type: "collection/reconciled", collectionId: result._id, name: result.name, revision: result.revision, from: base });
 			dispatch({
 				type: "draft/saved",
 				tabId: saveTabId,
@@ -1947,7 +2010,12 @@ export default function App() {
 	};
 
 	const shell = (
-		<div className="shell" data-nav={navOpen ? "open" : "closed"} data-testid="app-shell">
+		<div
+			className="shell"
+			data-nav={navOpen ? "open" : "closed"}
+			data-testid="app-shell"
+			style={navigatorPanel.width ? { "--navigator-w": `${navigatorPanel.width}px` } : undefined}
+		>
 			<a className="skip-link" href="#workbench">
 				Skip to the request
 			</a>
@@ -2086,15 +2154,8 @@ export default function App() {
 								if (ok) toast("Request duplicated.");
 							})
 						}
-						onMoveFolder={(collection, folderId, delta) =>
-							runAggregateEdit(collection, (item) => moveFolder(item, folderId, delta))
-						}
-						onMoveRequest={(collection, requestId, delta) =>
-							runAggregateEdit(collection, (item) => moveRequest(item, requestId, delta))
-						}
-						onMoveRequestToFolder={(collection, requestId, folderId) =>
-							runAggregateEdit(collection, (item) => moveRequestToFolder(item, requestId, folderId))
-						}
+						onArrange={arrangeTree}
+						onArrangeCollections={arrangeCollections}
 						onOpenVersions={(collection) =>
 							setVersionsDialog({
 								resourceType: "collection",
@@ -2110,14 +2171,6 @@ export default function App() {
 						onOpenRequest={openRequest}
 						onRenameCollection={(collection) => openDialog({ kind: "rename-collection", collection })}
 						onRenameFolder={(collection, folder) => openDialog({ kind: "rename-folder", collection, folder })}
-						onReorderCollection={(collectionId, delta) => {
-							const order = [...state.collectionOrder];
-							const index = order.indexOf(collectionId);
-							const target = index + delta;
-							if (index === -1 || target < 0 || target >= order.length) return;
-							[order[index], order[target]] = [order[target], order[index]];
-							savePreferences({ collectionOrder: order });
-						}}
 						onRunCollection={(collection) => {
 							setRunner({ collection, folderId: null });
 							setSidebarOpen(false);
@@ -2178,6 +2231,20 @@ export default function App() {
 						onEdit={(example) => setExampleDialog({ mode: "edit", example })}
 					/>
 				)}
+				<div
+					aria-label="Resize the sidebar"
+					aria-orientation="vertical"
+					aria-valuemax={520}
+					aria-valuemin={240}
+					aria-valuenow={navigatorPanel.width ?? 296}
+					className="navigator__resize"
+					onDoubleClick={navigatorPanel.reset}
+					onKeyDown={navigatorPanel.onKeyDown}
+					onPointerDown={navigatorPanel.onPointerDown}
+					role="separator"
+					tabIndex={0}
+					title="Drag to resize. Double-click resets."
+				/>
 			</aside>
 			<main className="workbench" id="workbench" tabIndex={-1}>
 				<div className="tabstrip">
@@ -2382,6 +2449,12 @@ export default function App() {
 								<Kbd>S</Kbd>
 							</dt>
 							<dd>Save to the collection</dd>
+							<dt>
+								<Kbd>Alt</Kbd>
+								<Kbd>↑</Kbd>
+								<Kbd>↓</Kbd>
+							</dt>
+							<dd>Move the selected sidebar row</dd>
 						</dl>
 					</section>
 				)}
