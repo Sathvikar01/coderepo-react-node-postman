@@ -157,12 +157,12 @@ await clickRail("collections");
 await retry(() => evaluate("document.querySelector('[data-testid=rail-collections]')?.getAttribute('aria-current') === 'true' && document.querySelector('[data-testid=navigator] [data-testid=history-count]') === null"), "Collections tab");
 pass("Collections rail command changes resource mode");
 
-await click('[aria-label="Import cURL"]', "Import");
-await waitFor('document.querySelector("[data-testid=import-curl-dialog]") !== null', "Import dialog");
-await setInput('[data-testid=import-curl-dialog] textarea', "curl http://127.0.0.1:8000/demo/v1/examples/text");
-await waitFor('[...document.querySelectorAll("[data-testid=import-curl-dialog] button")].some((node) => !node.disabled && node.textContent.includes("Open as draft"))', "import ready");
+await click('[aria-label^="Import from"]', "Import");
+await waitFor('document.querySelector("[data-testid=import-dialog]") !== null', "Import dialog");
+await setInput('[data-testid=import-dialog] textarea', "curl http://127.0.0.1:8000/demo/v1/examples/text");
+await waitFor('[...document.querySelectorAll("[data-testid=import-dialog] button")].some((node) => !node.disabled && node.textContent.includes("Open as draft"))', "import ready");
 await clickButtonText("Open as draft");
-await waitFor('document.querySelector("[data-testid=import-curl-dialog]") === null && document.querySelector("[data-testid=request-builder]") !== null', "backend-validated import");
+await waitFor('document.querySelector("[data-testid=import-dialog]") === null && document.querySelector("[data-testid=request-builder]") !== null', "backend-validated import");
 const importedUrl = await evaluate('document.querySelector("[data-testid=request-url]")?.value || ""');
 if (!importedUrl.includes("/demo/v1/examples/text")) throw new Error("Imported draft did not contain backend-validated URL");
 pass("Import validates through API and opens a draft");

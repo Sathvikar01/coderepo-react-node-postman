@@ -6,6 +6,7 @@
 const REFERENCE = /\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}/g;
 // A path variable is a whole path segment, for example /orders/:order_id.
 const PATH_VARIABLE = /(?<=[^/:]\/):([A-Za-z_][A-Za-z0-9_.-]*)(?=[/?#]|$)/g;
+export const PATH_VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 
 const newId = () => crypto.randomUUID();
 

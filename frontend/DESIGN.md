@@ -114,7 +114,7 @@ List rows inside panels: `.navrow` (40px, hover `--sheet-hover`, selected
 | Surface | Kind |
 | --- | --- |
 | Confirm, rename, new collection/folder, save request, create workspace | `Dialog sm` |
-| Import cURL, Local runtime, Example editor, Code snippet | `Dialog md/lg` |
+| Import, Local runtime, Example editor, Code snippet | `Dialog md/lg` |
 | Environments, Versions, Workspace members/activity | `Sheet md` |
 | Flight Recorder (Passport/Compare/Minimize/Capsule), Investigation, Why?, Verification proof, Change safety, Collection runner | `Sheet lg` (or `xl`) |
 | Generated docs, Product guide | `FullscreenView` |

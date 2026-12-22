@@ -4,6 +4,7 @@ import { WorkspaceLogin } from "./features/auth/WorkspaceLogin.jsx";
 import { authApi } from "./features/auth/auth.api.js";
 import { CollectionsSidebar } from "./features/collections/CollectionsSidebar.jsx";
 import { collectionApi } from "./features/collections/collection.api.js";
+import { useTreeState } from "./features/collections/tree-state.js";
 import { CollectionRunnerDialog } from "./features/collection-runner/CollectionRunnerDialog.jsx";
 import { CookiePanel } from "./features/cookies/CookiePanel.jsx";
 import {
@@ -24,6 +25,7 @@ import { DocsView } from "./features/docs/DocsView.jsx";
 import { EnvironmentsDrawer } from "./features/environments/EnvironmentsDrawer.jsx";
 import { environmentApi } from "./features/environments/environment.api.js";
 import { useVariableScope } from "./features/variables/useVariableScope.js";
+import { variablesApi } from "./features/variables/variables.api.js";
 import { VariableProvider } from "./features/variables/VariableInput.jsx";
 import { executionApi } from "./features/executions/execution.api.js";
 import { FlightRecorderDialog } from "./features/execution-intelligence/FlightRecorderDialog.jsx";
@@ -45,6 +47,7 @@ import { ResponseViewer } from "./features/executions/ResponseViewer.jsx";
 import { HistoryPanel } from "./features/history/HistoryPanel.jsx";
 import { historyApi } from "./features/history/history.api.js";
 import { materializeReplayRequest, replayContext } from "./features/history/history-replay.js";
+import { applyImport, countImport, mergeGlobals } from "./features/import/import-apply.js";
 import { buildImportedTab } from "./features/import/import-draft.js";
 import { LocalRuntimeDialog } from "./features/local-runtime/LocalRuntimeDialog.jsx";
 import { localRuntimeApi } from "./features/local-runtime/local-runtime.api.js";
@@ -60,7 +63,7 @@ import {
 	CheckCircle2,
 	CircleHelp,
 	ClipboardCheck,
-	ClipboardPaste,
+	FileInput,
 	Code2,
 	Cookie,
 	Eye,
@@ -227,6 +230,7 @@ export default function App() {
 	const [versionsDialog, setVersionsDialog] = useState(null);
 	const tabs = useRovingTabs();
 	const [navCollapsed, setNavCollapsed] = useState(false);
+	const [tree, setTree] = useTreeState(activeWorkspaceId);
 	const [paletteOpen, setPaletteOpen] = useState(false);
 	const isDrawer = useMediaQuery("(max-width: 1100px)");
 	// One entry point for every "show this panel" request, on desktop and in the drawer.
@@ -1472,6 +1476,37 @@ export default function App() {
 		);
 
 	const dialogActions = {
+		async importFiles(results) {
+			const saved = await applyImport(results, {
+				collectionNames: collections.map((collection) => collection.name),
+				environmentNames: environments.map((environment) => environment.name),
+				createCollection: addCollection,
+				createEnvironment: environmentApi.create,
+				async addGlobals(incoming) {
+					const current = await variablesApi.globals();
+					const merged = mergeGlobals(current.variables ?? [], incoming);
+					await variablesApi.saveGlobals(current.revision, merged.variables);
+					setVariablesVersion((version) => version + 1);
+					return merged;
+				},
+			});
+			if (saved.environments.length > 0) await refreshEnvironments();
+			if (saved.error) return saved.error;
+			const [first] = saved.collections;
+			if (first) {
+				setTree((current) => ({ ...current, open: { ...current.open, [first._id]: true } }));
+				showPanel("collections");
+			}
+			setDialog(null);
+			const count = countImport(results);
+			const parts = [
+				count.requests > 0 && `${count.requests} ${count.requests === 1 ? "request" : "requests"} into ${saved.collections.map((collection) => collection.name).join(", ")}`,
+				count.environments > 0 && `environment ${saved.environments.map((environment) => environment.name).join(", ")}`,
+				saved.globals && `${saved.globals.added} global ${saved.globals.added === 1 ? "variable" : "variables"}`,
+			].filter(Boolean);
+			toast(`Imported ${parts.join(" and ")}.`, "success");
+			return null;
+		},
 		importCurl(parsed) {
 			const imported = buildImportedTab(parsed);
 			if (!imported) return;
@@ -1607,6 +1642,7 @@ export default function App() {
 			busy={busy}
 			collectionAuth={activeCollectionAuth}
 			collections={collections}
+			variableNames={dialog?.kind === "import" ? scopeFor(null).names : undefined}
 			dialog={dialog}
 			dialogError={dialogError}
 			onClose={() => setDialog(null)}
@@ -1828,7 +1864,7 @@ export default function App() {
 	};
 	const paletteActions = [
 		{ id: "new-request", group: "Requests", label: "New request", icon: Plus, hint: "Alt+N", run: newTab },
-		{ id: "import-curl", group: "Requests", label: "Import cURL command", icon: ClipboardPaste, keywords: "paste", run: () => openDialog({ kind: "import-curl" }) },
+		{ id: "import", group: "Requests", label: "Import from Postman, OpenAPI or cURL", icon: FileInput, keywords: "paste file collection environment yaml json", run: () => openDialog({ kind: "import" }) },
 		...(activeTab
 			? [{ id: "code-snippet", group: "Requests", label: "Export request as code", icon: Code2, keywords: "snippet curl fetch", run: () => openDialog({ kind: "code-snippet" }) }]
 			: []),
@@ -1983,6 +2019,8 @@ export default function App() {
 						can={workspaceCapabilities}
 						collections={collections}
 						collectionOrder={state.collectionOrder}
+						tree={tree}
+						onTreeChange={setTree}
 						loading={loadingCollections}
 						onDeleteCollection={(collection) => openDialog({ kind: "delete-collection", collection })}
 						onDeleteFolder={(collection, folder) =>
@@ -2146,7 +2184,7 @@ export default function App() {
 						))}
 					</div>
 					<IconButton className="tabstrip__new" aria-keyshortcuts="Alt+N" data-testid="new-request" icon={Plus} label="New request (Alt+N)" size="sm" onClick={newTab} />
-					<IconButton className="tabstrip__new" icon={ClipboardPaste} label="Import cURL" size="sm" onClick={() => openDialog({ kind: "import-curl" })} />
+					<IconButton className="tabstrip__new" icon={FileInput} label="Import from Postman, OpenAPI or cURL" size="sm" onClick={() => openDialog({ kind: "import" })} />
 				</div>
 				{activeTab ? (
 					<div
@@ -2201,7 +2239,7 @@ export default function App() {
 									onChange={updateDraft}
 									onExport={() => openDialog({ kind: "code-snippet" })}
 									onOverrideChange={(override) => setAuthOverrides((current) => ({ ...current, [activeTab.id]: override }))}
-									onPasteCurl={(text) => openDialog({ kind: "import-curl", text })}
+									onPasteCurl={(text) => openDialog({ kind: "import", text })}
 									onSave={saveDraft}
 									onSend={["running", "reconciling"].includes(activeTab.status) ? cancel : send}
 								/>
@@ -2290,8 +2328,8 @@ export default function App() {
 							<Button data-testid="start-new-request" icon={Plus} variant="primary" onClick={newTab}>
 								New request
 							</Button>
-							<Button icon={ClipboardPaste} onClick={() => openDialog({ kind: "import-curl" })}>
-								Import cURL
+							<Button icon={FileInput} onClick={() => openDialog({ kind: "import" })}>
+								Import
 							</Button>
 						</div>
 						<dl className="start__keys">

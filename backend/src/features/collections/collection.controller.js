@@ -3,14 +3,13 @@ import { collectionAggregateSchema } from "../../shared/utils/schemas.js";
 import { collectionService } from "./collection.service.js";
 
 const revisionSchema = z.coerce.number().int().min(1);
-const createSchema = z
-	.object({
-		name: z.string().trim().min(1).max(80),
-		description: z.string().max(1000).optional(),
-		variables: collectionAggregateSchema.shape.variables.optional(),
-		auth: collectionAggregateSchema.shape.auth.optional(),
-	})
-	.strict();
+// An import creates a collection together with its folders and requests, so a
+// failure never leaves half a collection. The same rules apply as for an update.
+export const createSchema = z
+	.object({ name: z.unknown() })
+	.loose()
+	.transform((input) => ({ variables: [], auth: { mode: "none" }, folders: [], requests: [], ...input }))
+	.pipe(collectionAggregateSchema);
 const updateSchema = z.object({ expectedRevision: revisionSchema, collection: collectionAggregateSchema }).strict();
 const duplicateSchema = z.object({ expectedRevision: revisionSchema, name: z.string().trim().min(1).max(80) }).strict();
 const deleteQuerySchema = z.object({ revision: revisionSchema }).strict();

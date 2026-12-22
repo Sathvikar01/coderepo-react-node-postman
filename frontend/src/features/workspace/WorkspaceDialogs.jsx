@@ -1,7 +1,7 @@
 import { Button, ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogHeader, Notice } from "../../shared/ui/index.js";
 import { CollectionSettingsDialog, NewCollectionDialog, RenameDialog, SaveRequestDialog } from "../collections/CollectionDialogs.jsx";
 import { CodeSnippetDialog } from "../export/CodeSnippetDialog.jsx";
-import { ImportCurlDialog } from "../import/ImportCurlDialog.jsx";
+import { ImportDialog } from "../import/ImportDialog.jsx";
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
@@ -34,15 +34,24 @@ function ConflictDialog({ busy, error, onClose, onReload, onSaveCopy }) {
 
 // Renders whichever workspace dialog is currently open. All state and side effects stay
 // with the caller; this component only maps dialog.kind to the right surface.
-export function WorkspaceDialogs({ actions, collectionAuth = null, collections, dialog, dialogError, busy, activeTab, onClose }) {
+export function WorkspaceDialogs({ actions, collectionAuth = null, collections, dialog, dialogError, busy, activeTab, onClose, variableNames }) {
 	if (!dialog) return null;
 
 	if (dialog.kind === "code-snippet") {
 		return <CodeSnippetDialog collectionAuth={collectionAuth} request={activeTab?.request ?? null} onClose={onClose} />;
 	}
 
-	if (dialog.kind === "import-curl") {
-		return <ImportCurlDialog initialText={dialog.text} onCancel={onClose} onImport={actions.importCurl} />;
+	if (dialog.kind === "import") {
+		return (
+			<ImportDialog
+				collectionCount={collections.length}
+				initialText={dialog.text}
+				takenNames={variableNames}
+				onCancel={onClose}
+				onImportCurl={actions.importCurl}
+				onImportFiles={actions.importFiles}
+			/>
+		);
 	}
 
 	if (dialog.kind === "save-request") {

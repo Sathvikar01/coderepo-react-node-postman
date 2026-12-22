@@ -117,9 +117,11 @@ export function CollectionsSidebar({
 	onReorderCollection,
 	onRunCollection,
 	onRunFolder,
+	onTreeChange,
+	tree,
 }) {
-	const [expanded, setExpanded] = useState({});
-	const [collapsedFolders, setCollapsedFolders] = useState({});
+	const { open: expanded, closedFolders: collapsedFolders } = tree;
+	const setExpanded = (id, open) => onTreeChange((current) => ({ ...current, open: { ...current.open, [id]: open } }));
 	const [opening, setOpening] = useState(null);
 	const [query, setQuery] = useState("");
 	const [pendingDelete, setPendingDelete] = useState(null);
@@ -158,17 +160,18 @@ export function CollectionsSidebar({
 		Promise.resolve(onOpenCollection(collection))
 			.catch(() => null)
 			.then((result) => {
-				if (result !== null) setExpanded((current) => ({ ...current, [collection._id]: true }));
+				if (result !== null) setExpanded(collection._id, true);
 			})
 			.finally(() => setOpening((current) => (current === collection._id ? null : current)));
 	};
 
 	const toggleCollection = (collection) => {
-		if (expanded[collection._id]) setExpanded((current) => ({ ...current, [collection._id]: false }));
+		if (expanded[collection._id]) setExpanded(collection._id, false);
 		else openCollection(collection);
 	};
 
-	const toggleFolder = (folderId) => setCollapsedFolders((current) => ({ ...current, [folderId]: !current[folderId] }));
+	const toggleFolder = (folderId) =>
+		onTreeChange((current) => ({ ...current, closedFolders: { ...current.closedFolders, [folderId]: !current.closedFolders[folderId] } }));
 
 	const collectionItems = (collection, index) => [
 		...(canExecute ? [{ icon: Play, label: "Run collection", onSelect: () => onRunCollection(collection) }] : []),
