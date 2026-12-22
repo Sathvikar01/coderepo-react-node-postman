@@ -34,7 +34,14 @@ export const AUTH_LABELS = {
 	bearer: "Bearer token",
 	basic: "Basic auth",
 	apiKey: "API key",
+	digest: "Digest auth",
+	oauth2: "OAuth 2.0",
 };
+
+/** The media type of a body that shows as rows. */
+export const ROW_BODY_LABELS = { urlencoded: "application/x-www-form-urlencoded", formdata: "multipart/form-data", binary: "File" };
+
+const fileText = (file) => (file ? [file.name, file.contentType].filter(Boolean).join(", ") : "");
 
 export const VARIABLE_SCOPES = {
 	collection: "Collection variable",
@@ -105,6 +112,27 @@ function projectBody(body) {
 		const rows = projectRows(body.rows);
 		const notices = rows.some((row) => row.truncated) ? ["Some form fields were shortened for this view."] : [];
 		return { mode, rows, format: "urlencoded", text: "", notices };
+	}
+	if (mode === "formdata") {
+		const rows = projectRows((Array.isArray(body.rows) ? body.rows : []).map((row) => (row?.type === "file" ? { ...row, value: `File: ${fileText(row.file) || "not chosen"}` } : row)));
+		return { mode, rows, format: "formdata", text: "", notices: rows.some((row) => row.truncated) ? ["Some form fields were shortened for this view."] : [] };
+	}
+	if (mode === "binary") {
+		const rows = body.file ? projectRows([{ id: "file", key: "file", value: fileText(body.file) }]) : [];
+		return { mode, rows, format: "binary", text: "", notices: body.file ? [] : ["No file is chosen for this body."] };
+	}
+	if (mode === "graphql") {
+		const query = bounded(body.query, DOCS_LIMITS.bodyChars);
+		const variables = bounded(text(body.variables).trim(), DOCS_LIMITS.bodyChars);
+		return {
+			mode,
+			rows: [],
+			format: "graphql",
+			text: query.text,
+			variables: variables.text,
+			contentType: "GraphQL query",
+			notices: query.truncated || variables.truncated ? [`The body was shortened at ${DOCS_LIMITS.bodyChars} characters.`] : [],
+		};
 	}
 	const source = text(body.text);
 	const size = bounded(source, DOCS_LIMITS.bodyChars);
@@ -188,14 +216,14 @@ function projectAuth(requestAuth, collectionAuth, scopeOf) {
 		track(token);
 		return { mode, label: AUTH_LABELS.bearer, inherited, fields: [{ label: "Token", ...token }], references };
 	}
-	if (mode === "basic") {
+	if (mode === "basic" || mode === "digest") {
 		const username = maskTemplate(effective.usernameTemplate);
 		const password = maskTemplate(effective.passwordTemplate);
 		track(username);
 		track(password);
 		return {
 			mode,
-			label: AUTH_LABELS.basic,
+			label: AUTH_LABELS[mode],
 			inherited,
 			fields: [
 				{ label: "Username", ...username },
@@ -224,11 +252,28 @@ function projectAuth(requestAuth, collectionAuth, scopeOf) {
 			references,
 		};
 	}
+	if (mode === "oauth2") {
+		// Addresses, the client ID and the scope are not secret. The credentials are masked like every other one.
+		const open = (label, value) => ({ label, ...bounded(value, DOCS_LIMITS.templateChars), references: referencedVariables(value), masked: false });
+		const fields = [
+			effective.grant === "authorization_code" && open("Sign-in URL", effective.authorizationUrlTemplate),
+			open("Token URL", effective.tokenUrlTemplate),
+			open("Client ID", effective.clientIdTemplate),
+			effective.clientSecretTemplate && { label: "Client secret", ...maskTemplate(effective.clientSecretTemplate) },
+			effective.grant === "password" && { label: "Username", ...maskTemplate(effective.usernameTemplate) },
+			effective.grant === "password" && { label: "Password", ...maskTemplate(effective.passwordTemplate) },
+			effective.scopeTemplate && open("Scope", effective.scopeTemplate),
+		].filter(Boolean);
+		fields.forEach(track);
+		const grant = { client_credentials: "client credentials", authorization_code: "sign-in", password: "password" }[effective.grant];
+		return { mode, label: grant ? `${AUTH_LABELS.oauth2} (${grant})` : AUTH_LABELS.oauth2, inherited, fields, references };
+	}
 	return { mode: "none", label: AUTH_LABELS.none, inherited, fields: [], references };
 }
 
 function projectRequest(request, { collection, scopeOf, group, index }) {
 	const query = projectRows(request.query);
+	const pathVariables = projectRows(request.pathVariables);
 	const headers = projectRows(request.headers);
 	const body = projectBody(request.body);
 	const auth = projectAuth(request.auth, collection.auth, scopeOf);
@@ -239,9 +284,11 @@ function projectRequest(request, { collection, scopeOf, group, index }) {
 		for (const name of names) if (!references.includes(name)) references.push(name);
 	};
 	addReferences(referencedVariables(request.urlTemplate));
+	for (const row of pathVariables) addReferences(referencedVariables(row.value));
 	for (const row of query) if (row.enabled) addReferences(referencedVariables(row.value));
 	for (const row of headers) if (row.enabled) addReferences(referencedVariables(row.value));
-	if (body.mode === "json" || body.mode === "text") addReferences(referencedVariables(body.text));
+	if (["json", "text", "graphql"].includes(body.mode)) addReferences(referencedVariables(body.text));
+	if (body.variables) addReferences(referencedVariables(body.variables));
 	for (const row of body.rows) if (row.enabled) addReferences(referencedVariables(row.value));
 	addReferences(auth.references);
 
@@ -256,6 +303,7 @@ function projectRequest(request, { collection, scopeOf, group, index }) {
 		url: url.text,
 		urlTruncated: url.truncated,
 		description,
+		pathVariables,
 		query,
 		headers,
 		body,

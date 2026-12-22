@@ -1,4 +1,7 @@
-export const EXAMPLE_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+import { METHODS } from "../requests/request-model.js";
+
+/** The usual methods, plus the custom method of this example. */
+export const exampleMethods = (method) => (METHODS.includes(method) || !method ? METHODS : [...METHODS, method]);
 
 export const SENSITIVE_MATCH_HEADERS = ["authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"];
 

@@ -27,6 +27,7 @@ const ACTION_LABELS = {
 	"environment.updated": "Environment updated",
 	"environment.deleted": "Environment deleted",
 	"environment.restored": "Environment restored",
+	"globals.updated": "Global variables updated",
 };
 
 export function actionLabel(action) {

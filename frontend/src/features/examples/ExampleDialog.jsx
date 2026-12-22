@@ -16,7 +16,7 @@ import {
 import { formatBytes } from "../../shared/utils/format.js";
 import { KeyValueEditor } from "../requests/KeyValueEditor.jsx";
 import {
-	EXAMPLE_METHODS,
+	exampleMethods,
 	cleanMatch,
 	cleanResponse,
 	exampleDraft,
@@ -197,7 +197,7 @@ export function ExampleDialog({
 									<div className="exdialog__grid exdialog__grid--route">
 										<Field label="Method">
 											<Select value={match.method} onChange={(event) => setMatch({ ...match, method: event.target.value })}>
-												{EXAMPLE_METHODS.map((method) => (
+												{exampleMethods(match.method).map((method) => (
 													<option key={method} value={method}>
 														{method}
 													</option>

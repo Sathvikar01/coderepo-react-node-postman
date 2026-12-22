@@ -14,7 +14,7 @@ import {
 	StatusCode,
 } from "../../shared/ui/index.js";
 import { collectionApi } from "../collections/collection.api.js";
-import { buildCollectionDocs } from "./docs-model.js";
+import { buildCollectionDocs, ROW_BODY_LABELS } from "./docs-model.js";
 import { collectionDocsFileName, collectionDocsToMarkdown, requestDocsToMarkdown } from "./docs-markdown.js";
 
 const cx = (...parts) => parts.filter(Boolean).join(" ");
@@ -182,6 +182,12 @@ function RequestDocs({ request }) {
 				)}
 			</DocsSection>
 
+			{request.pathVariables.length > 0 && (
+				<DocsSection title="Path variables">
+					<RowTable rows={request.pathVariables} />
+				</DocsSection>
+			)}
+
 			{request.query.length > 0 && (
 				<DocsSection title="Query parameters">
 					<RowTable rows={request.query} />
@@ -197,10 +203,20 @@ function RequestDocs({ request }) {
 
 			<DocsSection action={request.body.text ? <CopyButton label="Copy body to clipboard" size="sm" text={request.body.text} /> : null} title="Body">
 				{request.body.mode === "none" && <p className="docsv__quiet">This request has no body.</p>}
-				{request.body.mode === "urlencoded" && <RowTable rows={request.body.rows} />}
+				{request.body.rows.length > 0 && (
+					<>
+						<p className="docsv__quiet">{ROW_BODY_LABELS[request.body.mode]}</p>
+						<RowTable rows={request.body.rows} />
+					</>
+				)}
 				{request.body.text && (
 					<CodeBlock label={contentType} maxHeight="420px">
 						{request.body.text}
+					</CodeBlock>
+				)}
+				{request.body.variables && (
+					<CodeBlock label="GraphQL variables" maxHeight="420px">
+						{request.body.variables}
 					</CodeBlock>
 				)}
 				{request.body.notices.map((notice) => (
