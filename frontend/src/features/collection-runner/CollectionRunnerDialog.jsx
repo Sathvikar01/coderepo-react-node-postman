@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { GitCompareArrows, ListChecks, Play, Plus, RotateCcw, ScrollText, SearchCode, Square, X } from "lucide-react";
+import { FileUp, GitCompareArrows, ListChecks, Play, Plus, RotateCcw, ScrollText, SearchCode, Square, X } from "lucide-react";
 import {
 	Badge,
 	Button,
@@ -19,8 +19,9 @@ import {
 	TextInput,
 } from "../../shared/ui/index.js";
 import { canInvestigateStep } from "../execution-intelligence/investigation-model.js";
-import { formatDuration } from "../../shared/utils/format.js";
+import { formatBytes, formatDuration } from "../../shared/utils/format.js";
 import { collectionRunApi } from "./collection-run.api.js";
+import { DATA_LIMITS, iterationLabel, parseDataFile, shownValue } from "./data-file.js";
 import {
 	RUN_LIMITS,
 	buildRunInput,
@@ -62,7 +63,116 @@ function Checks({ step }) {
 	);
 }
 
-function StepRow({ canCompare, onCompare, onInvestigate, onOpenPassport, results, step }) {
+const PREVIEW_ROWS = 5;
+
+/** Chooses a CSV or JSON file, and shows what each iteration will get. */
+function DataFile({ disabled, file, onChange }) {
+	const inputReference = useRef(null);
+	const [error, setError] = useState("");
+	const [over, setOver] = useState(false);
+
+	const read = async (chosen) => {
+		if (!chosen) return;
+		setError("");
+		if (chosen.size > DATA_LIMITS.fileBytes) return setError(`${chosen.name} is ${formatBytes(chosen.size)}. A data file can have at most 1 MB.`);
+		try {
+			const parsed = parseDataFile(await chosen.text());
+			if (!parsed.ok) return setError(`${chosen.name}: ${parsed.error}`);
+			onChange({ name: chosen.name, ...parsed });
+		} catch {
+			setError("Tracer could not open this file. Choose it again.");
+		}
+	};
+
+	return (
+		<div
+			className="runner__data"
+			data-over={over || undefined}
+			onDragLeave={(event) => {
+				if (!event.currentTarget.contains(event.relatedTarget)) setOver(false);
+			}}
+			onDragOver={(event) => {
+				if (disabled || ![...event.dataTransfer.types].includes("Files")) return;
+				event.preventDefault();
+				setOver(true);
+			}}
+			onDrop={(event) => {
+				if (disabled || event.dataTransfer.files.length === 0) return;
+				event.preventDefault();
+				setOver(false);
+				read(event.dataTransfer.files[0]);
+			}}
+		>
+			<div className="runner__data-head">
+				<p>
+					<strong>{file ? file.name : "Data file"}</strong>
+					<span>
+						{file
+							? `${plural(file.rows.length, "row")}, ${plural(file.columns.length, "column")}. The requests run once for each row.`
+							: "Use a CSV or JSON file to run the requests once for each row. Each column is a variable."}
+					</span>
+				</p>
+				<span className="row">
+					<Button disabled={disabled} icon={file ? null : FileUp} size="sm" onClick={() => inputReference.current?.click()}>
+						{file ? "Replace" : "Choose file"}
+					</Button>
+					{file && <IconButton disabled={disabled} icon={X} label="Remove the data file" size="sm" onClick={() => onChange(null)} />}
+				</span>
+				<input
+					accept=".csv,.tsv,.txt,.json,text/csv,application/json"
+					aria-label="Data file"
+					hidden
+					ref={inputReference}
+					type="file"
+					onChange={(event) => {
+						read(event.target.files?.[0]);
+						event.target.value = "";
+					}}
+				/>
+			</div>
+			{error && <Notice tone="fail">{error}</Notice>}
+			{file && (
+				<>
+					<div className="table-wrap" tabIndex={0}>
+						<table className="table runner__data-table">
+							<caption className="sr-only">First rows of the data file</caption>
+							<thead>
+								<tr>
+									<th scope="col">Row</th>
+									{file.columns.map((column) => (
+										<th key={column} scope="col">
+											<code>{`{{${column}}}`}</code>
+										</th>
+									))}
+								</tr>
+							</thead>
+							<tbody>
+								{file.rows.slice(0, PREVIEW_ROWS).map((row, index) => (
+									<tr key={index}>
+										<td className="num muted">{index + 1}</td>
+										{file.columns.map((column) => (
+											<td className={row[column] === "" ? "muted" : undefined} key={column}>
+												{shownValue(column, row[column])}
+											</td>
+										))}
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+					{(file.rows.length > PREVIEW_ROWS || file.renamed.length > 0) && (
+						<p className="muted runner__fine">
+							{file.rows.length > PREVIEW_ROWS && `And ${plural(file.rows.length - PREVIEW_ROWS, "more row")}. `}
+							{file.renamed.length > 0 && `Renamed for use as variables: ${file.renamed.join(", ")}.`}
+						</p>
+					)}
+				</>
+			)}
+		</div>
+	);
+}
+
+function StepRow({ canCompare, data, onCompare, onInvestigate, onOpenPassport, results, step }) {
 	const previous = previousExecutedStep(results, step.index);
 	return (
 		<tr className={`runner__step runner__step--${step.status}`} data-testid="run-step">
@@ -74,7 +184,7 @@ function StepRow({ canCompare, onCompare, onInvestigate, onOpenPassport, results
 			</td>
 			<td className="runner__name">
 				<span>{step.name}</span>
-				{step.iteration > 1 && <span className="runner__meta num">Iteration {step.iteration}</span>}
+				{(data || step.iteration > 1) && <span className="runner__meta num">{iterationLabel(data, step.iteration)}</span>}
 				{step.failureReason && <span className="runner__reason">{step.failureReason}</span>}
 			</td>
 			<td>
@@ -191,6 +301,7 @@ export function CollectionRunnerDialog({
 	const [iterationsText, setIterationsText] = useState("1");
 	const [stopOnFailure, setStopOnFailure] = useState(true);
 	const [variableRows, setVariableRows] = useState([{ key: "", value: "" }]);
+	const [dataFile, setDataFile] = useState(null);
 	const [run, setRun] = useState(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
@@ -202,7 +313,8 @@ export function CollectionRunnerDialog({
 	const environment = environments.find((entry) => entry._id === environmentId) ?? null;
 	const variables = cleanRunVariables(variableRows);
 	// Keep what the user typed; the plan check reports a value that is not a whole number in range.
-	const iterations = /^\d+$/.test(iterationsText.trim()) ? Number.parseInt(iterationsText, 10) : Number.NaN;
+	const typedIterations = /^\d+$/.test(iterationsText.trim()) ? Number.parseInt(iterationsText, 10) : Number.NaN;
+	const iterations = dataFile ? dataFile.rows.length : typedIterations;
 	const limitError = planned.length === 0 ? "" : planLimitError(iterations, selectedCount);
 	const running = run?.status === "running";
 	const totalRequests = Number.isInteger(iterations) ? selectedCount * iterations : selectedCount;
@@ -239,7 +351,9 @@ export function CollectionRunnerDialog({
 
 	const start = () =>
 		act(() =>
-			collectionRunApi.start(buildRunInput({ collection, selection, environment, iterations, stopOnFailure, variables: variables.variables })),
+			collectionRunApi.start(
+				buildRunInput({ collection, selection, environment, iterations, stopOnFailure, variables: variables.variables, data: dataFile?.rows }),
+			),
 		);
 	const cancelRun = () => act(() => collectionRunApi.cancel(run.runId));
 	const rerun = () => act(() => collectionRunApi.rerun(run.runId));
@@ -340,19 +454,21 @@ export function CollectionRunnerDialog({
 										</Field>
 										<Field
 											error={limitError && /^Iterations/.test(limitError) ? limitError : null}
-											hint={`Run the list 1 to ${RUN_LIMITS.iterationsPerRun} times.`}
+											hint={dataFile ? "The data file sets this: one iteration for each row." : `Run the list 1 to ${RUN_LIMITS.iterationsPerRun} times.`}
 											label="Iterations"
 										>
 											<TextInput
+												disabled={Boolean(dataFile)}
 												inputMode="numeric"
 												max={RUN_LIMITS.iterationsPerRun}
 												min={1}
 												type="number"
-												value={iterationsText}
+												value={dataFile ? String(dataFile.rows.length) : iterationsText}
 												onChange={(event) => setIterationsText(event.target.value)}
 											/>
 										</Field>
 									</div>
+									<DataFile disabled={busy} file={dataFile} onChange={setDataFile} />
 									<Checkbox
 										checked={stopOnFailure}
 										description="Requests after the failure are skipped."
@@ -408,7 +524,7 @@ export function CollectionRunnerDialog({
 									{!variables.ok && <Notice tone="fail">{variables.error} Fix the name, then start the run.</Notice>}
 								</section>
 
-								{limitError && !/^Iterations/.test(limitError) && <Notice tone="warn">{limitError} Change the selection to start the run.</Notice>}
+								{limitError && !/^Iterations/.test(limitError) && <Notice tone="warn">{limitError} {dataFile ? "Use fewer rows or fewer requests." : "Change the selection to start the run."}</Notice>}
 							</>
 						) : (
 							<>
@@ -463,6 +579,7 @@ export function CollectionRunnerDialog({
 												{run.results.map((step) => (
 													<StepRow
 														canCompare={finished}
+													data={dataFile}
 														key={`${step.index}-${step.requestId}`}
 														onCompare={onCompare}
 														onInvestigate={onInvestigate}

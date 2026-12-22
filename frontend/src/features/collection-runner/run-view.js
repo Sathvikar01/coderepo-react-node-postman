@@ -4,7 +4,7 @@
 
 export const RUN_LIMITS = {
 	requestsPerRun: 100,
-	iterationsPerRun: 25,
+	iterationsPerRun: 100,
 	stepsPerRun: 200,
 	variablesPerRun: 50,
 };
@@ -61,7 +61,7 @@ export function cleanRunVariables(rows) {
 	return { ok: true, error: "", variables };
 }
 
-export function buildRunInput({ collection, selection, environment, iterations, stopOnFailure, variables }) {
+export function buildRunInput({ collection, selection, environment, iterations, stopOnFailure, variables, data = null }) {
 	return {
 		collectionId: collection._id,
 		collectionRevision: collection.revision,
@@ -70,6 +70,7 @@ export function buildRunInput({ collection, selection, environment, iterations, 
 		iterations: Number(iterations) || 1,
 		stopOnFailure: stopOnFailure !== false,
 		variables,
+		...(data ? { data } : {}),
 	};
 }
 
