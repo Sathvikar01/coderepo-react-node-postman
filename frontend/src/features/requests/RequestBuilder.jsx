@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Code2, FilePlus2, Save, Send, Square } from "lucide-react";
+import { ChevronRight, Code2, FilePlus2, Save, Send, Square } from "lucide-react";
 import { Button, Field, Menu, Notice, SegmentedControl, Tab, TabList, TabPanel, Tabs, TextInput } from "../../shared/ui/index.js";
 import { AssertionEditor } from "../scripts/AssertionEditor.jsx";
 import { ScriptEditor } from "../scripts/ScriptEditor.jsx";
@@ -73,6 +73,7 @@ export function RequestBuilder({
 	canExecute = false,
 	canWrite = false,
 	collectionAuth,
+	dirty = false,
 	executionContext,
 	executionPolicy,
 	hasCollection,
@@ -160,6 +161,11 @@ export function RequestBuilder({
 		<section aria-label="Request builder" className="rb" data-testid="request-builder" ref={rootReference}>
 			<div className="rb__identity" data-testid="request-identity">
 				<div className="rb__title">
+					<p className="rb__where" title={hasCollection ? `Saved in ${savedName || "a collection"}` : undefined}>
+						<span className="sr-only">{hasCollection ? "Saved in " : ""}</span>
+						<span className="rb__where-name">{hasCollection ? savedName || "Collection" : "Draft"}</span>
+						<ChevronRight aria-hidden="true" size={14} strokeWidth={1.75} />
+					</p>
 					<input
 						aria-label="Request name"
 						className="rb__name"
@@ -170,16 +176,10 @@ export function RequestBuilder({
 						value={request.name}
 						onChange={(event) => onChange({ name: event.target.value })}
 					/>
-					<p className="rb__where">
-						{hasCollection ? (
-							<>
-								Saved in <span className="rb__where-name">{savedName || "a collection"}</span>
-							</>
-						) : (
-							"Unsaved draft"
-						)}
-					</p>
 				</div>
+				<p className="rb__unsaved" data-testid="unsaved-hint" hidden={!dirty} role="status">
+					{dirty && "Unsaved changes"}
+				</p>
 				<div className="rb__identity-actions">
 					<Button
 						aria-keyshortcuts={isMac ? "Meta+S" : "Control+S"}

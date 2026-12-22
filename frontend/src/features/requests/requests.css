@@ -11,21 +11,23 @@
 
 .rb__identity {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	gap: var(--space-3);
 	min-width: 0;
 }
 
 .rb__title {
+	display: flex;
 	flex: 1 1 auto;
+	align-items: center;
 	min-width: 0;
 }
 
 .rb__name {
+	flex: 1;
 	width: 100%;
 	min-width: 0;
 	min-height: var(--control-h);
-	margin-left: calc(var(--space-2) * -1);
 	padding: 0 var(--space-2);
 	border: 1px solid transparent;
 	border-radius: var(--radius-control);
@@ -58,14 +60,49 @@
 	}
 }
 
+/* Collection, then request: the same order as in the tree. */
 .rb__where {
+	display: flex;
+	flex: 0 1 auto;
+	align-items: center;
+	gap: var(--space-1);
+	min-width: 0;
+	max-width: 40%;
 	color: var(--ink-soft);
-	font-size: var(--text-sm);
+	font-size: var(--text-md);
+}
+
+.rb__where svg {
+	flex-shrink: 0;
+	color: var(--ink-faint);
 }
 
 .rb__where-name {
-	color: var(--ink);
-	font-weight: var(--weight-medium);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rb__unsaved {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-2);
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+	white-space: nowrap;
+}
+
+.rb__unsaved::before {
+	content: "";
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--warn);
+}
+
+.rb__unsaved[hidden] {
+	display: none;
 }
 
 .rb__identity-actions {
@@ -153,6 +190,12 @@
 }
 
 @container (max-width: 520px) {
+	.rb__unsaved {
+		width: 7px;
+		overflow: hidden;
+		text-indent: 20px;
+	}
+
 	.rb__command {
 		grid-template-areas:
 			"method send"
@@ -282,14 +325,15 @@
 .kv__head,
 .kv__row {
 	display: grid;
-	grid-template-columns: 24px minmax(0, 2fr) minmax(0, 3fr) max-content;
+	/* The last track has the width of the row buttons, so the head lines up with the rows. */
+	grid-template-columns: 24px minmax(0, 2fr) minmax(0, 3fr) calc(2 * var(--control-h-sm));
 	gap: var(--space-2);
 	align-items: center;
 }
 
 .kv--typed .kv__head,
 .kv--typed .kv__row {
-	grid-template-columns: 24px minmax(0, 2fr) 84px minmax(0, 3fr) max-content;
+	grid-template-columns: 24px minmax(0, 2fr) 84px minmax(0, 3fr) calc(2 * var(--control-h-sm));
 }
 
 /* The last track is as wide as the row buttons below, so the values line up. */

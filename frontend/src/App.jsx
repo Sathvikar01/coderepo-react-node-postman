@@ -44,6 +44,7 @@ import { runMockSend } from "./features/mocks/mock-run.js";
 import { resolveRedirectUrl } from "./features/executions/redirect.js";
 import { ResponseViewer } from "./features/executions/ResponseViewer.jsx";
 import { HistoryPanel } from "./features/history/HistoryPanel.jsx";
+import { StartList } from "./features/history/StartList.jsx";
 import { historyApi } from "./features/history/history.api.js";
 import { materializeReplayRequest, replayContext } from "./features/history/history-replay.js";
 import { postmanFileName, toPostmanCollection } from "./features/export/postman-export.js";
@@ -242,7 +243,9 @@ export default function App() {
 		setNavCollapsed(false);
 	};
 	const splitContainer = useRef(null);
-	const split = useSplitPane(splitContainer);
+	// Room for the request while it is made, and for the answer when it is there.
+	const hasResult = Boolean(state.tabs.find((tab) => tab.id === state.activeTabId)?.result);
+	const split = useSplitPane(splitContainer, hasResult ? 0.4 : 0.6);
 	const navigatorPanel = usePanelWidth("tracer:navigator-width", { min: 240, max: 520 });
 	const toastTimers = useRef(new Set());
 	const focusTabAfterClose = useRef(false);
@@ -723,6 +726,8 @@ export default function App() {
 				return;
 			}
 			const dirtyTabs = state.tabs.filter((tab) => tab.collectionId === event.resourceId && tab.dirty);
+			// Before the first load there is nothing to update: the load brings the latest version.
+			if (loadingCollections && collectionsNow.current.length === 0) return;
 			const shown = collectionsNow.current.find((item) => item._id === event.resourceId)?.revision ?? 0;
 			const decision = classifyResourceEvent(event, {
 				clientOrigin: ownClientOrigin,
@@ -745,7 +750,7 @@ export default function App() {
 				return;
 			}
 			dispatch({ type: "collection/remote-updated", collectionId: fresh._id, name: fresh.name, revision: fresh.revision });
-			if (action === "collection.updated" || action === "collection.restored") {
+			if (shown > 0 && (action === "collection.updated" || action === "collection.restored")) {
 				toast(`${event.actorName ?? "A collaborator"} updated ${fresh.name} · v${fresh.revision}.`, "info");
 			}
 			return;
@@ -2271,7 +2276,7 @@ export default function App() {
 									}
 								}}
 							>
-								<MethodTag method={tab.request.method} />
+								<MethodTag method={tab.request.method} short />
 								<span className="tabstrip__name">{tab.name}</span>
 								{tab.dirty && <span aria-label="Unsaved changes" className="tabstrip__dirty" data-testid="dirty-dot" role="img" />}
 								<button
@@ -2291,12 +2296,23 @@ export default function App() {
 						))}
 					</div>
 					<IconButton className="tabstrip__new" aria-keyshortcuts="Alt+N" data-testid="new-request" icon={Plus} label="New request (Alt+N)" size="sm" onClick={newTab} />
-					<IconButton className="tabstrip__new" icon={FileInput} label="Import from Postman, OpenAPI or cURL" size="sm" onClick={() => openDialog({ kind: "import" })} />
+					<Button
+						aria-label="Import from Postman, OpenAPI or cURL"
+						className="tabstrip__import"
+						icon={FileInput}
+						size="sm"
+						title="Import from Postman, OpenAPI or cURL"
+						variant="ghost"
+						onClick={() => openDialog({ kind: "import" })}
+					>
+						<span className="topbar__hide-md">Import</span>
+					</Button>
 				</div>
 				{activeTab ? (
 					<div
 						className="trace"
 						data-sending={["running", "reconciling"].includes(activeTab.status) ? "true" : undefined}
+						data-resizing={split.dragging ? "true" : undefined}
 						data-testid="trace"
 						ref={splitContainer}
 					>
@@ -2336,6 +2352,7 @@ export default function App() {
 									canExecute={workspaceCapabilities.execute === true}
 									canWrite={workspaceCapabilities.writeCollections === true}
 									collectionAuth={activeCollectionAuth}
+									dirty={activeTab.dirty}
 									executionContext={contextFor(activeTab)}
 									executionPolicy={executionPolicy}
 									hasCollection={Boolean(activeTab.collectionId)}
@@ -2350,7 +2367,7 @@ export default function App() {
 									onSave={saveDraft}
 									onSend={["running", "reconciling"].includes(activeTab.status) ? cancel : send}
 								/>
-								{(localRuntime.enabled || activeTab.status === "reconciling" || activeTab.dirty) && (
+								{(localRuntime.enabled || activeTab.status === "reconciling") && (
 									<div className="trace__status">
 										{localRuntime.enabled && (
 											<Notice icon={Server} tone="warn">
@@ -2366,20 +2383,6 @@ export default function App() {
 													Checking whether History recorded this send before the connection dropped.
 												</span>
 											</Notice>
-										)}
-										{activeTab.dirty && (
-											<p className="trace__hint" data-testid="unsaved-hint" role="status">
-												Unsaved changes.{" "}
-												{activeTab.collectionId ? (
-													<>
-														Press <Kbd>{MOD_KEY}</Kbd> <Kbd>S</Kbd> to save to {activeTab.collectionName ?? "the collection"}.
-													</>
-												) : (
-													<>
-														Press <Kbd>{MOD_KEY}</Kbd> <Kbd>S</Kbd> to save to a collection.
-													</>
-												)}
-											</p>
 										)}
 									</div>
 								)}
@@ -2428,6 +2431,20 @@ export default function App() {
 								Import
 							</Button>
 						</div>
+						<StartList
+							saved={collections.flatMap((collection) => (collection.requests ?? []).map((request) => ({ collection, request }))).slice(0, 5)}
+							onOpenRecent={(item) => {
+								const matches = collections.flatMap((collection) =>
+									(collection.requests ?? [])
+										.filter((request) => request.name === item.name && request.method === item.method)
+										.map((request) => ({ collection, request })),
+								);
+								// The saved request is better than a copy of the send, when it is clear which one it is.
+								if (matches.length === 1) openRequest(matches[0].collection, matches[0].request);
+								else openHistoryEntry(item.executionId, { reopen: true });
+							}}
+							onOpenSaved={openRequest}
+						/>
 						<dl className="start__keys">
 							<dt>
 								<Kbd>{MOD_KEY}</Kbd>

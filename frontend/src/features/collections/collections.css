@@ -11,7 +11,6 @@
 }
 
 .colnav__row {
-	--row-surface: var(--sheet);
 	gap: 0;
 	padding: 0 var(--space-2) 0 calc(var(--colnav-depth, 0) * var(--space-4));
 }
@@ -19,32 +18,6 @@
 /* A request has no twisty: its method starts below the chevron of its parent. */
 .colnav__row--request {
 	padding-left: calc(5px + var(--colnav-depth, 0) * var(--space-4));
-}
-
-.colnav__row.is-selected {
-	--row-surface: var(--sheet-selected);
-}
-
-/* The menu button lies over the end of the row, so a name can use the full width. */
-@media (hover: hover) and (pointer: fine) {
-	.colnav__row:hover:not(.is-selected) {
-		--row-surface: var(--sheet-hover);
-	}
-
-	.colnav__row .navrow__actions {
-		position: absolute;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		padding: 0 var(--space-1) 0 var(--space-5);
-		border-radius: 0 var(--radius-control) var(--radius-control) 0;
-		background: linear-gradient(to right, transparent, var(--row-surface) var(--space-4));
-	}
-
-	.colnav__row:not(:hover) .navrow__actions:not(:focus-within, :has([aria-expanded="true"])) {
-		opacity: 0;
-		pointer-events: none;
-	}
 }
 
 .colnav__twisty {
@@ -203,7 +176,7 @@
 }
 
 /* While a row moves, only the drop mark tells where it goes. */
-:root[data-dragging] .colnav__row:hover:not(.is-selected) {
+:root[data-dragging] .navrow:hover:not(.is-selected) {
 	--row-surface: var(--sheet);
 	background: transparent;
 }

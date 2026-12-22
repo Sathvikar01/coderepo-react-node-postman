@@ -1,6 +1,7 @@
 import { CircleHelp, FileCheck2, Info, LogOut, Moon, Search, ShieldCheck, SlidersHorizontal, Sun, Users } from "lucide-react";
 import { TracerMark } from "../../shared/components/TracerBrand.jsx";
 import { Button, IconButton, Kbd, Menu, Select } from "../../shared/ui/index.js";
+import { useMediaQuery } from "../../shared/hooks/useMediaQuery.js";
 import { MOD_KEY } from "../../shared/utils/platform.js";
 import { PRODUCT_SURFACES } from "../product/product-content.js";
 import { ProfileAvatar } from "../profiles/ProfileAvatar.jsx";
@@ -32,8 +33,7 @@ export function WorkspaceHeader({
 		{ value: "", label: "No environment" },
 		...environments.map((environment) => ({
 			value: environment._id,
-			// The revision tells which saved version a send resolves against.
-			label: environment.revision != null ? `${environment.name} · rev ${environment.revision}` : environment.name,
+			label: environment.name,
 		})),
 	];
 	const helpItems = [
@@ -45,8 +45,21 @@ export function WorkspaceHeader({
 		{ separator: true },
 		{ label: "Verification proof", icon: FileCheck2, onSelect: onOpenProof },
 	];
+	const compact = useMediaQuery("(max-width: 767px)");
 	const displayName = profile?.name ?? account?.name ?? "Profile";
+	const themeLabel = theme === "dark" ? "Use light theme" : "Use dark theme";
 	const profileItems = [
+		// On a phone the bar has no room for these; the environment is more important there.
+		...(compact
+			? [
+					{ label: "Manage environments", icon: SlidersHorizontal, onSelect: onOpenEnvironments },
+					{ label: "Verify a change", icon: ShieldCheck, onSelect: onOpenChangeSafety },
+					{ label: themeLabel, icon: theme === "dark" ? Sun : Moon, onSelect: onToggleTheme },
+					{ separator: true },
+					...helpItems,
+					{ separator: true },
+				]
+			: []),
 		{ label: "Switch profile", icon: Users, onSelect: onSwitchProfile },
 		{ label: "Sign out", icon: LogOut, onSelect: onSignOut },
 	];
@@ -70,7 +83,7 @@ export function WorkspaceHeader({
 				<Kbd>{`${MOD_KEY}\u00a0K`}</Kbd>
 			</button>
 			<div className="topbar__end">
-				<div className="topbar__env topbar__hide-sm">
+				<div className="topbar__env">
 					<Select
 						aria-label="Active environment"
 						data-testid="environment-select"
@@ -79,7 +92,7 @@ export function WorkspaceHeader({
 						value={activeEnvironmentId ?? ""}
 						onChange={(event) => onEnvironmentChange(event.target.value)}
 					/>
-					<IconButton icon={SlidersHorizontal} label="Manage environments" size="sm" onClick={onOpenEnvironments} />
+					{!compact && <IconButton icon={SlidersHorizontal} label="Manage environments" size="sm" onClick={onOpenEnvironments} />}
 				</div>
 				<Button
 					aria-label="Verify a change"
@@ -93,8 +106,8 @@ export function WorkspaceHeader({
 					<span className="topbar__hide-md">Verify a change</span>
 				</Button>
 				<span aria-hidden="true" className="topbar__divider topbar__hide-sm" />
-				<Menu icon={CircleHelp} items={helpItems} label="Help and product information" />
-				<button
+				{!compact && <Menu icon={CircleHelp} items={helpItems} label="Help and product information" />}
+				{!compact && <button
 					aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"}
 					className="icon-btn btn--ghost icon-btn--md theme-glyph"
 					data-testid="theme-toggle"
@@ -105,7 +118,7 @@ export function WorkspaceHeader({
 				>
 					<Sun aria-hidden="true" className="theme-glyph__icon theme-glyph__sun" size={16} strokeWidth={1.75} />
 					<Moon aria-hidden="true" className="theme-glyph__icon theme-glyph__moon" size={16} strokeWidth={1.75} />
-				</button>
+				</button>}
 				<Menu className="topbar__profile" items={profileItems} label="Profile" variant="ghost">
 					<ProfileAvatar profile={profile} size="small" />
 					<span className="sr-only">Profile: </span>

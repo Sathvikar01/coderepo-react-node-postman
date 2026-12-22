@@ -194,6 +194,61 @@
 	padding: var(--space-2) 0;
 }
 
+/* One scroll bar: the status, tabs and tools stay in place and only the content of
+   the tab scrolls. Below 300px the whole stage scrolls, so nothing is out of reach.
+   On a phone or a short window the page scrolls, and the body has its full height. */
+@media (min-width: 768px) and (min-height: 561px) {
+	.trace__stage--response .resp {
+		display: flex;
+		flex: 1 1 0;
+		flex-direction: column;
+		min-height: 300px;
+	}
+
+	.trace__stage--response .resp > * {
+		flex-shrink: 0;
+	}
+
+	.trace__stage--response .resp__tabs {
+		flex: 1 1 0;
+	}
+
+	.trace__stage--response .resp__panel:not([hidden]) {
+		flex: 1 1 0;
+		min-height: 0;
+		overflow-y: auto;
+	}
+
+	.trace__stage--response .resp__body {
+		display: flex;
+		flex-direction: column;
+		max-height: 100%;
+	}
+
+	.trace__stage--response .resp__body > * {
+		flex-shrink: 0;
+	}
+
+	.trace__stage--response .resp__body > :is(.jtree, .rawview) {
+		display: flex;
+		flex: 0 1 auto;
+		flex-direction: column;
+		min-height: 120px;
+	}
+
+	.trace__stage--response :is(.jtree__body, .rawview__pre) {
+		flex: 0 1 auto;
+		min-height: 0;
+		max-height: none;
+	}
+
+	.trace__stage--response .resp__frame {
+		flex: 1 1 320px;
+		min-height: 160px;
+		height: auto;
+	}
+}
+
 /* JSON tree */
 .jtree {
 	position: relative;
@@ -378,4 +433,31 @@
 	gap: var(--space-2);
 	color: var(--ink-soft);
 	font-size: var(--text-sm);
+}
+
+@media (max-width: 767px), (max-height: 560px) {
+	.jtree__body,
+	.rawview__pre {
+		max-height: none;
+	}
+}
+
+@media (max-width: 767px) {
+	/* The view switch and the buttons share a line; the search gets its own. */
+	.resp__body-tools .resp__search {
+		order: 1;
+		flex-basis: 100%;
+		max-width: none;
+	}
+
+	.resp__body-tools .segmented {
+		margin-right: auto;
+	}
+}
+
+/* The quiet buttons start on the text edge when they wrap below the status. */
+@media (max-width: 767px) {
+	.resp__actions {
+		margin-left: calc(var(--space-3) * -1);
+	}
 }

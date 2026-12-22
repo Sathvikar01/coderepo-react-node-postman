@@ -29,7 +29,7 @@ import {
 import { formatDuration, OUTCOME_LABELS, relativeTime } from "../../shared/utils/format.js";
 import { canInvestigateHistoryItem } from "../execution-intelligence/investigation-model.js";
 import { historyApi } from "./history.api.js";
-import { historyEmptyMessage } from "./history-view.js";
+import { groupByDay, historyEmptyMessage, timeInDay, urlParts } from "./history-view.js";
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
@@ -43,17 +43,6 @@ const OUTCOME_TONE = {
 	network_error: "fail",
 	decode_error: "fail",
 };
-
-/** Host and path+query of a display URL; no host and the URL itself when it does not parse (for example with variables). */
-function urlParts(displayUrl) {
-	if (!displayUrl) return { host: "", path: "" };
-	try {
-		const url = new URL(displayUrl);
-		return { host: url.host, path: `${url.pathname}${url.search}` };
-	} catch {
-		return { host: "", path: displayUrl };
-	}
-}
 
 function pathOf(displayUrl) {
 	return urlParts(displayUrl).path;
@@ -259,13 +248,15 @@ export function HistoryPanel({ compareBaseId, onAnalyze, onCompare, onDelete, on
 						</div>
 					)
 				)}
-				{items.length > 0 && (
+				{groupByDay(items).map((group) => (
+					<section className="history__day" key={group.day}>
+					<h3 className="history__day-title">{group.label}</h3>
 					<ul className="history__list">
-						{items.map((item) => {
+						{group.items.map((item) => {
 							const isBase = compareBaseId === item.executionId;
 							const { host, path } = urlParts(item.displayUrl);
 							const title = item.name || path || "Untitled";
-							const subPath = item.name ? path : "";
+							const subPath = item.name && item.name !== path ? path : "";
 							const duration = item.durationMs != null ? formatDuration(item.durationMs) : "";
 							return (
 								<li className={`navrow history__row${isBase ? " is-selected" : ""}`} data-testid="history-item" key={item.executionId}>
@@ -275,22 +266,22 @@ export function HistoryPanel({ compareBaseId, onAnalyze, onCompare, onDelete, on
 										type="button"
 										onClick={() => onOpen(item.executionId)}
 									>
-										<MethodTag className="history__method" method={item.method ?? "?"} />
+										<MethodTag className="history__method" method={item.method ?? "?"} short />
 										<span className="history__text">
-											<span className="navrow__title history__title">{title}</span>
-											{(host || subPath) && (
+											<span className="history__line">
+												<span className="navrow__title history__title">{title}</span>
+												{isBase && <Badge tone="info">Base</Badge>}
+												<RowStatus item={item} />
+											</span>
+											<span className="history__line">
 												<span className="history__path">
 													{host && <span className="history__host">{host}</span>}
 													{subPath}
 												</span>
-											)}
-										</span>
-										<span className="history__meta">
-											{isBase && <Badge tone="info">Base</Badge>}
-											<RowStatus item={item} />
-											<span className="history__time">
-												{duration && <span className="num">{duration} · </span>}
-												{relativeTime(item.startedAt)}
+												<span className="history__time">
+													{duration && <span className="num">{duration} · </span>}
+													{timeInDay(item.startedAt)}
+												</span>
 											</span>
 										</span>
 									</button>
@@ -301,7 +292,8 @@ export function HistoryPanel({ compareBaseId, onAnalyze, onCompare, onDelete, on
 							);
 						})}
 					</ul>
-				)}
+					</section>
+				))}
 				{cursor && (
 					<Button className="history__more" pending={loading} size="sm" variant="ghost" onClick={() => load({ append: true, nextCursor: cursor })}>
 						Load more

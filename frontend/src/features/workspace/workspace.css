@@ -30,22 +30,23 @@
 	overflow-y: auto;
 }
 
+/* The split follows the content until the user drags it. The change is a slide, not a jump. */
+.trace:not([data-resizing]) .trace__stage--request {
+	transition: flex-basis var(--dur-base) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.trace:not([data-resizing]) .trace__stage--request {
+		transition: none;
+	}
+}
+
 /* The response stage scrolls too: on a short window the status, banners, tabs
    and body tools can fill the stage, and the body must stay reachable. */
 .trace__stage--response .trace__content {
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	padding-bottom: var(--space-4);
-}
-
-.trace__hint {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 4px;
-	margin: 0;
-	color: var(--ink-soft);
-	font-size: var(--text-xs);
 }
 
 /* The palette opens hundreds of times a day: no backdrop fade. */
@@ -83,8 +84,8 @@
 	gap: var(--space-2);
 }
 
-@media (max-width: 767px) {
-	.trace__stage--response .trace__content {
+@media (max-width: 767px), (max-height: 560px) {
+	.trace__stage .trace__content {
 		overflow: visible;
 	}
 }

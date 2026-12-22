@@ -1202,7 +1202,21 @@
 	}
 
 	.overlay__header {
+		flex-wrap: wrap;
 		padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+	}
+
+	/* The title keeps the first line with the close button; other actions go below it. */
+	.overlay__heading {
+		flex: 1 1 calc(100% - 120px);
+	}
+
+	.overlay__actions {
+		display: contents;
+	}
+
+	.overlay__actions > :not(:last-child) {
+		order: 1;
 	}
 
 	.overlay__body {
