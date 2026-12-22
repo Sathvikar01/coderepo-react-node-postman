@@ -146,7 +146,29 @@ and 320 with no horizontal page scroll. Tables scroll inside `.table-wrap`.
 Toolbars wrap. Touch targets are 44px on coarse pointers (tokens handle this
 for primitives; feature CSS must not set smaller fixed heights).
 
+### Scrolling
+
+- One scroll bar for one thing. In the response only the content of the open
+  tab scrolls; the status, the tabs and the tools stay in place.
+- A wheel over a fixed row must not feel dead: `passWheel` sends it to the
+  content below.
+- At 767px wide or 560px high and below, the whole page scrolls instead and no
+  box inside it traps the wheel.
+- A control that turns something on or off must not move other controls.
+
+### Panes
+
+- The request pane gets more room before the first response (60%), the response
+  after it (60%). A size that the user drags wins, and Enter on the splitter
+  resets it. The sidebar has the same behavior (240 to 520px).
+
 ## Accessibility
+
+- The sidebar tree is one Tab stop. Arrow keys, Home and End move inside it,
+  Left and Right close and open, and Alt+Up and Alt+Down move the row. Every
+  drag action has a key and a menu item.
+- After a command from the palette, the focus goes to the thing it opened.
+- After an error, the focus goes to the field that needs work.
 
 Visible focus on every control (`:focus-visible`). Labels on every input.
 Icon-only buttons named. Live regions for async results (`role="status"`).
