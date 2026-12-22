@@ -1,12 +1,13 @@
 import { normalizeRequestUrl } from "../requests/request-url.js";
 
 export const MAX_TABS = 10;
+export const DEFAULT_REQUEST_NAME = "Untitled request";
 
 const EMPTY_REQUEST = () => ({
 	schemaVersion: 1,
 	id: crypto.randomUUID(),
 	folderId: null,
-	name: "Untitled request",
+	name: DEFAULT_REQUEST_NAME,
 	method: "GET",
 	urlTemplate: "http://127.0.0.1:8000/demo/v1/examples/echo",
 	query: [],

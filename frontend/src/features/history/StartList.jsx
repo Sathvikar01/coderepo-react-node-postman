@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { MethodTag, statusTone } from "../../shared/ui/index.js";
+import { DEFAULT_REQUEST_NAME } from "../workspace/workspace-reducer.js";
 import { historyApi } from "./history.api.js";
 import { recentRequests, timeInDay, urlParts } from "./history-view.js";
 
@@ -26,7 +27,8 @@ export function StartList({ onOpenRecent, onOpenSaved, saved }) {
 			? recent.map((item) => ({
 					id: item.executionId,
 					method: item.method ?? "GET",
-					name: item.name || urlParts(item.displayUrl).path,
+					// Five rows with the same default name say nothing, so the path is the name then.
+					name: item.name === DEFAULT_REQUEST_NAME ? "" : item.name,
 					path: urlParts(item.displayUrl).path,
 					status: item.statusCode,
 					time: timeInDay(item.startedAt),
@@ -51,8 +53,8 @@ export function StartList({ onOpenRecent, onOpenSaved, saved }) {
 					<li key={row.id}>
 						<button className="start__row" type="button" onClick={row.open}>
 							<MethodTag method={row.method} short />
-							<span className="start__row-name">{row.name}</span>
-							<span className="start__row-path">{row.path}</span>
+							{row.name && <span className="start__row-name">{row.name}</span>}
+							<span className={`start__row-path${row.name ? "" : " start__row-path--only"}`}>{row.path}</span>
 							{row.status && <span className={`start__row-status history__status--${statusTone(row.status)} num`}>{row.status}</span>}
 							<span className="start__row-time">{row.time}</span>
 						</button>

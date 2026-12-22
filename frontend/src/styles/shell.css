@@ -794,15 +794,17 @@
 }
 
 /* Workbench with no open tab */
+/* The whole width scrolls, so the wheel works beside the column too. */
 .start {
 	display: grid;
 	flex: 1;
-	align-content: center;
+	align-content: safe center;
 	justify-items: start;
 	gap: var(--space-5);
-	width: min(560px, 100%);
-	margin: 0 auto;
-	padding: var(--space-8) var(--space-6);
+	min-height: 0;
+	padding: var(--space-8) max(var(--space-6), calc(50% - 280px + var(--space-6)));
+	overflow-y: auto;
+	overscroll-behavior: contain;
 }
 
 .start__mark {
@@ -892,6 +894,10 @@
 	font-size: var(--text-xs);
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+.start__row-path--only {
+	color: var(--ink);
 }
 
 .start__row-status {
@@ -1324,7 +1330,7 @@
 		width: 104px;
 	}
 
-	.start__row-path {
+	.start__row-path:not(.start__row-path--only) {
 		display: none;
 	}
 
