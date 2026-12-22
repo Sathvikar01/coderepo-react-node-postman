@@ -151,10 +151,11 @@ await click('[data-testid="theme-toggle"]', "theme");
 await retry(async () => (await evaluate('document.documentElement.dataset.theme || "dark"')) !== oldTheme, "theme change");
 pass("theme button works");
 
+// The history count shows only when there are sends, and a new database has none. Check the panel title.
 await clickRail("history");
-await retry(() => evaluate("document.querySelector('[data-testid=rail-history]')?.getAttribute('aria-current') === 'true' && document.querySelector('[data-testid=navigator] [data-testid=history-count]') !== null"), "History tab");
+await retry(() => evaluate("document.querySelector('[data-testid=rail-history]')?.getAttribute('aria-current') === 'true' && document.querySelector('[data-testid=navigator] h2')?.textContent.trim() === 'History'"), "History tab");
 await clickRail("collections");
-await retry(() => evaluate("document.querySelector('[data-testid=rail-collections]')?.getAttribute('aria-current') === 'true' && document.querySelector('[data-testid=navigator] [data-testid=history-count]') === null"), "Collections tab");
+await retry(() => evaluate("document.querySelector('[data-testid=rail-collections]')?.getAttribute('aria-current') === 'true' && document.querySelector('[data-testid=navigator] h2')?.textContent.trim() === 'Collections'"), "Collections tab");
 pass("Collections rail command changes resource mode");
 
 await click('[aria-label^="Import from"]', "Import");
