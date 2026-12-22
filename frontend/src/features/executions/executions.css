@@ -457,7 +457,7 @@
 
 /* The quiet buttons start on the text edge when they wrap below the status. */
 @media (max-width: 767px) {
-	.resp__actions {
+	.resp__actions:not(:has(> .btn--secondary:first-child)) {
 		margin-left: calc(var(--space-3) * -1);
 	}
 }

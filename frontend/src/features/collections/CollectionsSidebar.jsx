@@ -20,6 +20,7 @@ import {
 import { Button, ConfirmDialog, EmptyState, IconButton, Menu, MethodTag, SearchInput, Skeleton, Spinner } from "../../shared/ui/index.js";
 import { moveRequestToFolder, requestPosition } from "./collection-edit.js";
 import { orderCollections, stepTarget } from "./tree-drag.js";
+import { applyTreeStop } from "./tree-focus.js";
 import { useTreeDrag } from "./useTreeDrag.jsx";
 
 const cx = (...parts) => parts.filter(Boolean).join(" ");
@@ -175,6 +176,7 @@ export function CollectionsSidebar({
 
 	const canMove = canWrite && !needle;
 	const treeRef = useRef(null);
+	const lastFocused = useRef(null);
 	const before = useRef(null);
 	const focusAfter = useRef(null);
 	const [moved, setMoved] = useState("");
@@ -293,6 +295,16 @@ export function CollectionsSidebar({
 
 	const toggleFolder = (folderId) =>
 		onTreeChange((current) => ({ ...current, closedFolders: { ...current.closedFolders, [folderId]: !current.closedFolders[folderId] } }));
+
+	// Rows come and go with every render, so the one Tab stop is set again each time.
+	useLayoutEffect(() => applyTreeStop(treeRef.current, lastFocused.current));
+
+	const onTreeFocus = (event) => {
+		const id = event.target.closest?.("[data-kind]")?.dataset.id;
+		if (!id || id === lastFocused.current) return;
+		lastFocused.current = id;
+		applyTreeStop(treeRef.current, id);
+	};
 
 	const onTreeKeyDown = (event) => {
 		const row = event.target.closest?.(".colnav__main");
@@ -516,6 +528,7 @@ export function CollectionsSidebar({
 				className="colnav__list colnav__tree"
 				ref={treeRef}
 				role="list"
+				onFocus={onTreeFocus}
 				onKeyDown={onTreeKeyDown}
 				onPointerDown={onPointerDown}
 			>

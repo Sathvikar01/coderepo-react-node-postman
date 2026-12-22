@@ -1,5 +1,5 @@
 import { Eye, EyeOff } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TracerMark } from "../../shared/components/TracerBrand.jsx";
 import { Button, Field, TextInput } from "../../shared/ui/index.js";
 
@@ -42,6 +42,20 @@ export function WorkspaceLogin({ error = "", loading = false, onLogin = () => {}
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [imageReady, setImageReady] = useState(false);
+	const formRef = useRef(null);
+
+	// Start typing at once. On touch screens the keyboard would cover the page.
+	useEffect(() => {
+		if (globalThis.matchMedia?.("(pointer: fine)").matches) formRef.current?.elements.email?.focus();
+	}, []);
+
+	// The fields are disabled during sign-in, so the browser drops the focus. Give it back after an error.
+	useEffect(() => {
+		if (!error || loading) return;
+		const password = formRef.current?.elements.password;
+		password?.focus();
+		password?.select();
+	}, [error, loading]);
 
 	const submit = (event) => {
 		event.preventDefault();
@@ -90,7 +104,7 @@ export function WorkspaceLogin({ error = "", loading = false, onLogin = () => {}
 						<p className="auth__subtitle">Use the email and password for your workspace.</p>
 					</header>
 
-					<form className="auth__form" onSubmit={submit}>
+					<form className="auth__form" ref={formRef} onSubmit={submit}>
 						<Field id="workspace-email" label="Email">
 							<TextInput
 								autoComplete="username"

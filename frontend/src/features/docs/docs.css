@@ -191,6 +191,11 @@
 	font-weight: var(--weight-semibold);
 }
 
+/* Break between words only. A narrow screen scrolls the table instead. */
+.docsv__table td {
+	overflow-wrap: break-word;
+}
+
 .docsv__table code {
 	font-family: var(--font-code);
 	overflow-wrap: anywhere;

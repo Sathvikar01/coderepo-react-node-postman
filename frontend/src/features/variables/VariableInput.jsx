@@ -10,6 +10,9 @@ const VariableContext = createContext({ scope: EMPTY_SCOPE, scopeFor: () => EMPT
 export const VariableProvider = VariableContext.Provider;
 export const useVariables = () => useContext(VariableContext);
 
+/** Amber is only for a secret that has no value. A secret that works looks like every other variable. */
+const markState = (entry) => (entry.state === "secret" && entry.configured === false ? "unset-secret" : entry.state);
+
 /**
  * A top-layer panel under an anchor rectangle. The Popover API keeps it above modal
  * dialogs and outside every scroll container.
@@ -149,7 +152,7 @@ export function VariableInput({ className = "", wrapperClassName = "", onKeyDown
 					references.length > 0 &&
 					markParts(text).map((part, index) =>
 						part.name ? (
-							<mark className="vinput__mark" data-name={part.name} data-state={scope.lookup(part.name).state} key={index}>
+							<mark className="vinput__mark" data-name={part.name} data-state={markState(scope.lookup(part.name))} key={index}>
 								{part.text}
 							</mark>
 						) : (

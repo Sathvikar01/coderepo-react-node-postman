@@ -1208,14 +1208,14 @@
 
 	/* The title keeps the first line with the close button; other actions go below it. */
 	.overlay__heading {
-		flex: 1 1 calc(100% - 120px);
+		flex: 1 1 calc(100% - 140px);
 	}
 
 	.overlay__actions {
 		display: contents;
 	}
 
-	.overlay__actions > :not(:last-child) {
+	.overlay__actions > :not(:last-child, .icon-btn) {
 		order: 1;
 	}
 

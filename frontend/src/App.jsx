@@ -851,6 +851,13 @@ export default function App() {
 		setSidebarOpen(false);
 	};
 
+	/** From the command palette the focus goes to the request, not back to the old place. */
+	const openRequestAndFocus = (collection, request) => {
+		openRequest(collection, request);
+		if (!window.matchMedia("(pointer: fine)").matches) return;
+		requestAnimationFrame(() => document.querySelector('[data-testid="request-url"]')?.focus());
+	};
+
 	const updateDraft = (patch) => {
 		if (!activeTab) return;
 		dispatch({ type: "draft/update", tabId: activeTab.id, patch });
@@ -2004,7 +2011,7 @@ export default function App() {
 		{ id: "change-safety", group: "Verify", label: "Verify a change", icon: ShieldCheck, keywords: "change safety rehearsal", run: () => setChangeSafetyOpen(true) },
 		{ id: "proof", group: "Verify", label: "Open verification proof", icon: FileCheck2, run: openProof },
 		{ id: "theme", group: "Preferences", label: theme === "dark" ? "Use light theme" : "Use dark theme", icon: theme === "dark" ? Sun : Moon, run: toggleTheme },
-		{ id: "help", group: "Preferences", label: "Getting started", icon: CircleHelp, keywords: "help docs", run: () => setProductSurface(DEFAULT_PRODUCT_SURFACE) },
+		{ id: "help", group: "Preferences", label: "Getting started", icon: CircleHelp, keywords: "help docs keyboard shortcuts", run: () => setProductSurface(DEFAULT_PRODUCT_SURFACE) },
 		{ id: "switch-profile", group: "Preferences", label: "Switch profile", icon: Users, run: switchProfile },
 	];
 	const responseState = (result) => {
@@ -2522,7 +2529,7 @@ export default function App() {
 					actions={paletteActions}
 					collections={collections}
 					onClose={() => setPaletteOpen(false)}
-					onOpenRequest={openRequest}
+					onOpenRequest={openRequestAndFocus}
 				/>
 			)}
 			<div aria-live="polite" className="toasts" data-testid="toasts">

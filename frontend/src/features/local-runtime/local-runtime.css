@@ -22,6 +22,7 @@
 	gap: var(--space-1);
 	margin: 0;
 	padding-left: var(--space-5);
+	list-style: disc;
 	color: var(--ink-soft);
 	font-size: var(--text-sm);
 	max-width: 70ch;

@@ -299,6 +299,16 @@
 		gap: var(--space-5);
 	}
 
+	/* The empty preview fills its column, so the two sides end on one line. */
+	.imp__preview:has(> .imp__placeholder) {
+		align-self: stretch;
+		grid-template-rows: auto minmax(0, 1fr);
+	}
+
+	.imp__placeholder {
+		align-content: center;
+	}
+
 	.imp__drop {
 		grid-template-columns: auto minmax(0, 1fr);
 	}

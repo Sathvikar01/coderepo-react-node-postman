@@ -1253,6 +1253,17 @@
 		margin: 0;
 	}
 
+	/* The sliding mark moves on the vertical axis. The bottom bar is horizontal, so the item shows its own state. */
+	.rail__indicator {
+		display: none;
+	}
+
+	.rail__group[data-indicator] .rail__item[aria-current="true"],
+	.rail__group[data-indicator] .rail__item[aria-current="true"]:hover {
+		background: var(--sheet);
+		box-shadow: 0 0 0 1px var(--rule);
+	}
+
 	.rail__item {
 		flex: 1;
 		min-height: 52px;

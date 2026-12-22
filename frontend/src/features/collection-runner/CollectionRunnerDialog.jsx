@@ -180,7 +180,7 @@ function StepRow({ canCompare, data, onCompare, onInvestigate, onOpenPassport, r
 				{step.index + 1}
 			</td>
 			<td>
-				<MethodTag method={step.method} />
+				<MethodTag method={step.method} short />
 			</td>
 			<td className="runner__name">
 				<span>{step.name}</span>
@@ -424,7 +424,7 @@ export function CollectionRunnerDialog({
 															disabled={busy}
 															label={
 																<span className="runner__plan-item">
-																	<MethodTag method={entry.method} />
+																	<MethodTag method={entry.method} short />
 																	<span>{entry.name}</span>
 																</span>
 															}
