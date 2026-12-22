@@ -114,6 +114,31 @@
 	max-width: 360px;
 }
 
+.resp__frame {
+	width: 100%;
+	height: clamp(320px, 56vh, 900px);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-panel);
+	/* A page without its own colours expects black text on white. */
+	background: #fff;
+	color-scheme: light;
+}
+
+.resp__image {
+	display: grid;
+	place-items: center;
+	padding: var(--space-4);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-panel);
+	/* A checked ground shows which parts of the image are clear. */
+	background: repeating-conic-gradient(var(--paper) 0 25%, var(--sheet) 0 50%) 0 0 / 16px 16px;
+}
+
+.resp__image img {
+	max-width: 100%;
+	height: auto;
+}
+
 .resp__hint {
 	color: var(--ink-soft);
 	font-size: var(--text-sm);

@@ -5,6 +5,7 @@ import {
 	BookOpen,
 	ChevronRight,
 	Copy,
+	Download,
 	Folder,
 	FolderInput,
 	FolderPlus,
@@ -102,6 +103,7 @@ export function CollectionsSidebar({
 	onDuplicateCollection,
 	onDuplicateFolder,
 	onEditCollection,
+	onExportCollection,
 	onDuplicateRequest,
 	onMoveFolder,
 	onMoveRequest,
@@ -176,6 +178,7 @@ export function CollectionsSidebar({
 	const collectionItems = (collection, index) => [
 		...(canExecute ? [{ icon: Play, label: "Run collection", onSelect: () => onRunCollection(collection) }] : []),
 		{ icon: BookOpen, label: "Open docs", onSelect: () => onOpenDocs(collection) },
+		{ icon: Download, label: "Export for Postman", onSelect: () => onExportCollection(collection) },
 		...(onOpenVersions ? [{ icon: History, label: "Version history", onSelect: () => onOpenVersions(collection) }] : []),
 		...(canWrite
 			? [

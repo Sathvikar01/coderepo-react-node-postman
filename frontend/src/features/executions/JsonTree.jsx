@@ -4,9 +4,10 @@ import { IconButton } from "../../shared/ui/index.js";
 import { parseJsonDocument } from "./json-format.js";
 
 const NODE_BUDGET = 2000;
-// Two levels open by default: a small object such as { error: { code, message } }
-// reads at a glance, while list items under a top-level array stay collapsed.
-const DEFAULT_OPEN_DEPTH = 2;
+// A document opens as deep as this many rows allow, so a normal response needs
+// no clicks. Two levels are always open: { error: { code, message } } must read at a glance.
+const OPEN_ROWS = 400;
+const MIN_OPEN_DEPTH = 2;
 
 function isNumberLiteral(value) {
 	return Boolean(value) && typeof value === "object" && typeof value.__number === "string";
@@ -25,6 +26,22 @@ function countNodes(value, budget = NODE_BUDGET) {
 		}
 	}
 	return count;
+}
+
+export function openDepthFor(value) {
+	let level = [value];
+	let rows = 1;
+	for (let depth = 0; level.length > 0; depth += 1) {
+		const next = [];
+		for (const node of level) {
+			if (!node || typeof node !== "object" || isNumberLiteral(node)) continue;
+			for (const item of Array.isArray(node) ? node : Object.values(node)) next.push(item);
+		}
+		rows += next.length;
+		if (rows > OPEN_ROWS && depth >= MIN_OPEN_DEPTH) return depth;
+		level = next;
+	}
+	return Number.POSITIVE_INFINITY;
 }
 
 function JsonValue({ value }) {
@@ -157,13 +174,13 @@ function JsonNode({ name, index = null, label = null, value, depth, openDepth, l
 
 /** Read-only JSON tree. Keyboard: Tab to a toggle, Enter/Space or Left/Right to fold, Up/Down to move. */
 export function JsonTree({ text, wrap = true }) {
-	const [view, setView] = useState({ generation: 0, openDepth: DEFAULT_OPEN_DEPTH });
+	const [view, setView] = useState({ generation: 0, openDepth: null });
 	const parsed = useMemo(() => {
 		const result = parseJsonDocument(text);
 		if (!result.ok) return { error: `${result.reason} Use Raw view for the exact source.` };
 		if (countNodes(result.value) > NODE_BUDGET)
 			return { error: `This document has more than ${NODE_BUDGET} nodes. Use Raw view to inspect it.` };
-		return { value: result.value };
+		return { value: result.value, openDepth: openDepthFor(result.value) };
 	}, [text]);
 	if (parsed.error) return <p className="jtree__message">{parsed.error}</p>;
 	const structured = parsed.value !== null && typeof parsed.value === "object" && !isNumberLiteral(parsed.value);
@@ -186,7 +203,7 @@ export function JsonTree({ text, wrap = true }) {
 				</div>
 			)}
 			<div className="jtree__body">
-				<JsonNode depth={0} key={view.generation} last name={null} openDepth={view.openDepth} value={parsed.value} />
+				<JsonNode depth={0} key={view.generation} last name={null} openDepth={view.openDepth ?? parsed.openDepth} value={parsed.value} />
 			</div>
 		</div>
 	);

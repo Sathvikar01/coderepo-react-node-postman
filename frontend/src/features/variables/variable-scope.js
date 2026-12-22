@@ -4,7 +4,7 @@
 // session replaces the stored value of the same scope.
 
 const REFERENCE = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
-const SECRET_NAME = /pass(word|wd|phrase)?$|secret|token|api_?key|credential|authorization|cookie|jwt|private_?key/i;
+const SECRET_NAME = /pass(word|wd|phrase)?$|secret|token|api[_-]?key|credential|authorization|cookie|jwt|private[_-]?key/i;
 const MASK = "Hidden";
 
 export const looksSecret = (name) => SECRET_NAME.test(name);

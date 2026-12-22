@@ -111,6 +111,7 @@ describe("Postman collections", () => {
 				request("Bearer", { auth: { type: "bearer", bearer: [{ key: "token", value: "live-token-1" }] } }),
 				request("Same", { auth: { type: "bearer", bearer: [{ key: "token", value: "live-token-1" }] } }),
 				request("Header", { header: [{ key: "Authorization", value: "Bearer live-token-2" }] }),
+				request("Key header", { header: [{ key: "X-Api-Key", value: "live-token-7" }] }),
 				request("Query", { url: "https://api.test/items?api_key=live-token-3" }),
 				request("Reference", { auth: { type: "bearer", bearer: [{ key: "token", value: "{{token}}" }] } }),
 			],
@@ -125,16 +126,17 @@ describe("Postman collections", () => {
 		const result = await imported(data);
 		expect(JSON.stringify(result)).not.toContain("live-token");
 		const [shop] = result.collections;
-		const [bearer, same, header, query, reference] = shop.requests;
+		const [bearer, same, header, keyHeader, query, reference] = shop.requests;
 		expect(bearer.auth).toEqual({ mode: "bearer", tokenTemplate: "{{access_token}}" });
 		expect(same.auth).toEqual(bearer.auth);
 		// The collection sends Basic, so the header of the request would be a second Authorization header.
 		expect(header.headers[0]).toMatchObject({ value: "Bearer {{authorization}}", enabled: false });
+		expect(keyHeader.headers[0].value).toBe("{{x_api_key}}");
 		expect(query.query[0]).toMatchObject({ key: "api_key", value: "{{api_key}}" });
 		expect(reference.auth.tokenTemplate).toBe("{{token}}");
 		expect(shop.auth).toEqual({ mode: "basic", usernameTemplate: "{{username}}", passwordTemplate: "{{password}}" });
 		expect(shop.variables.every((row) => row.value === "")).toBe(true);
-		expect(result.notes.find((note) => note.code === "secrets").count).toBe(7);
+		expect(result.notes.find((note) => note.code === "secrets").count).toBe(8);
 
 		const kept = await imported(data, { keepSecrets: true });
 		const values = Object.fromEntries(kept.collections[0].variables.map((row) => [row.key, row.value]));

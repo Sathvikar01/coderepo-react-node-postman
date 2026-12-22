@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link2, SearchCheck, WrapText } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Download, Link2, SearchCheck, WrapText } from "lucide-react";
 import {
 	Badge,
 	Button,
@@ -15,13 +15,16 @@ import {
 	TabPanel,
 	Tabs,
 } from "../../shared/ui/index.js";
+import { downloadFile } from "../../shared/utils/download.js";
 import { formatBytes, formatDuration, OUTCOME_LABELS } from "../../shared/utils/format.js";
 import { isFailureResult } from "../execution-intelligence/investigation-model.js";
 import { ScriptResults } from "../scripts/ScriptResults.jsx";
 import { scriptCounts, scriptResultsOf } from "../scripts/script-results.js";
 import { bodyNotice, describeBody } from "./body-view.js";
+import { imageSource, PREVIEW_SANDBOX, previewDocument, previewKind } from "./html-preview.js";
 import { JsonTree } from "./JsonTree.jsx";
 import { RawView } from "./RawView.jsx";
+import { downloadProblem, responseBytes, responseFileName } from "./response-file.js";
 
 const NOTICE_TONE = { warning: "warn", danger: "fail", error: "fail", info: "info" };
 
@@ -72,11 +75,29 @@ function bodySource(body) {
 	return body.value ?? "";
 }
 
+/** Shows a page or an image as a browser would, but with no scripts and no network. */
+function BodyPreview({ body, kind }) {
+	const source = useMemo(() => (kind === "html" ? previewDocument(body.value) : imageSource(body)), [body, kind]);
+	if (kind === "image")
+		return (
+			<div className="resp__image">
+				<img alt="Response body" src={source} />
+			</div>
+		);
+	return (
+		<>
+			<iframe className="resp__frame" referrerPolicy="no-referrer" sandbox={PREVIEW_SANDBOX} srcDoc={source} title="Preview of the response" />
+			<p className="resp__hint">Scripts, forms and remote files are off in this preview.</p>
+		</>
+	);
+}
+
 function BodyPanel({ response }) {
 	const described = describeBody(response?.body);
-	const notice = bodyNotice(response?.body, response?.size);
+	const previewable = previewKind(response?.body);
 	const structured = ["json", "xml", "html"].includes(described.presentation);
-	const [view, setView] = useState(structured ? "pretty" : "raw");
+	const [view, setView] = useState(previewable === "image" ? "preview" : structured ? "pretty" : "raw");
+	const notice = previewable === "image" ? null : bodyNotice(response?.body, response?.size);
 	const [search, setSearch] = useState("");
 	const [wrap, setWrap] = useState(true);
 	const source = bodySource(response?.body);
@@ -96,16 +117,19 @@ function BodyPanel({ response }) {
 		);
 	const binary = described.presentation === "binary";
 	const pretty = view === "pretty" && structured;
+	const previewing = view === "preview" && Boolean(previewable);
+	const blocked = downloadProblem(response.body);
 	return (
 		<div className="resp__body">
 			{noticeView}
 			<div className="resp__body-tools">
-				{structured && (
+				{(structured || previewable) && (
 					<SegmentedControl
 						label="Body view"
 						options={[
-							{ value: "pretty", label: "Pretty" },
-							{ value: "raw", label: "Raw" },
+							...(structured ? [{ value: "pretty", label: "Pretty" }] : []),
+							{ value: "raw", label: binary ? "Base64" : "Raw" },
+							...(previewable ? [{ value: "preview", label: "Preview" }] : []),
 						]}
 						size="sm"
 						value={view}
@@ -114,12 +138,14 @@ function BodyPanel({ response }) {
 				)}
 				<SearchInput
 					className="resp__search"
+					disabled={previewing}
 					label="Search response body"
 					placeholder="Search in body"
 					value={search}
 					onChange={(event) => setSearch(event.target.value)}
 				/>
 				<IconButton
+					disabled={previewing}
 					aria-pressed={wrap}
 					icon={WrapText}
 					label={wrap ? "Turn off line wrap" : "Wrap long lines"}
@@ -128,8 +154,17 @@ function BodyPanel({ response }) {
 					onClick={() => setWrap((current) => !current)}
 				/>
 				<CopyButton label={binary ? "Copy Base64 body" : "Copy response body"} size="sm" text={source} />
+				<IconButton
+					disabled={Boolean(blocked)}
+					icon={Download}
+					label={blocked ?? "Download response body"}
+					size="sm"
+					onClick={() => downloadFile(responseFileName(response), responseBytes(response.body))}
+				/>
 			</div>
-			{pretty && described.presentation === "json" && !search.trim() ? (
+			{previewing ? (
+				<BodyPreview body={response.body} kind={previewable} />
+			) : pretty && described.presentation === "json" && !search.trim() ? (
 				<JsonTree text={response.body.value} wrap={wrap} />
 			) : (
 				<RawView search={search} text={pretty || binary ? described.text : source} wrap={wrap} />
@@ -294,7 +329,7 @@ function DetailsPanel({ result }) {
 	);
 }
 
-export function ResponseViewer({ onCopyUrl, onInvestigate, result }) {
+export function ResponseViewer({ actions = null, onCopyUrl, onInvestigate, result }) {
 	const [tab, setTab] = useState("body");
 	if (!result) return null;
 	const response = result.response;
@@ -357,6 +392,7 @@ export function ResponseViewer({ onCopyUrl, onInvestigate, result }) {
 							Investigate failure
 						</Button>
 					)}
+					{actions}
 				</div>
 			</header>
 

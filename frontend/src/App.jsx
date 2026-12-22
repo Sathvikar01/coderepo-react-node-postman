@@ -47,6 +47,8 @@ import { ResponseViewer } from "./features/executions/ResponseViewer.jsx";
 import { HistoryPanel } from "./features/history/HistoryPanel.jsx";
 import { historyApi } from "./features/history/history.api.js";
 import { materializeReplayRequest, replayContext } from "./features/history/history-replay.js";
+import { postmanFileName, toPostmanCollection } from "./features/export/postman-export.js";
+import { downloadFile } from "./shared/utils/download.js";
 import { applyImport, countImport, mergeGlobals } from "./features/import/import-apply.js";
 import { buildImportedTab } from "./features/import/import-draft.js";
 import { LocalRuntimeDialog } from "./features/local-runtime/LocalRuntimeDialog.jsx";
@@ -968,9 +970,28 @@ export default function App() {
 		}
 	};
 
+	const exampleActions = (
+		<ExampleActions
+			busy={mockBusy}
+			canSave={Boolean(activeTab?.result?.response)}
+			mockRoute={mockMeta?.route ?? ""}
+			onCopyMockUrl={() => copyMockUrl()}
+			onMockSend={() => mockSend()}
+			onSaveExample={() => {
+				setDialogError("");
+				setExampleDialog({ mode: "from-response", example: null });
+			}}
+		/>
+	);
+
 	const responsePanel = (result) =>
 		result ? (
-			<ResponseViewer onCopyUrl={copyResolvedUrl} onInvestigate={(executionId) => openInvestigation(executionId)} result={result} />
+			<ResponseViewer
+				actions={exampleActions}
+				result={result}
+				onCopyUrl={copyResolvedUrl}
+				onInvestigate={(executionId) => openInvestigation(executionId)}
+			/>
 		) : (
 			<section aria-label="Response" className="awaiting" data-testid="response-awaiting">
 				<p className="awaiting__title">No response yet</p>
@@ -985,6 +1006,7 @@ export default function App() {
 						<Kbd>S</Kbd> save
 					</span>
 				</p>
+				{exampleActions}
 			</section>
 		);
 
@@ -1102,6 +1124,23 @@ export default function App() {
 		setCollections((current) => [...current, aggregate]);
 		savePreferences({ collectionOrder: [...state.collectionOrder, aggregate._id] });
 		return aggregate;
+	};
+
+	const exportCollection = async (summary) => {
+		try {
+			// The tree can be behind: export what the server has now.
+			const collection = await collectionApi.get(summary._id);
+			const { file, secrets } = toPostmanCollection(collection);
+			downloadFile(postmanFileName(collection.name), JSON.stringify(file, null, "\t"));
+			toast(
+				secrets.length > 0
+					? `Exported ${collection.name}. These values stay in Tracer: ${secrets.slice(0, 4).join(", ")}${secrets.length > 4 ? ` and ${secrets.length - 4} more` : ""}.`
+					: `Exported ${collection.name}.`,
+				"success",
+			);
+		} catch (error) {
+			toast(error.message, "error");
+		}
 	};
 
 	const applyAggregate = async (collection, aggregate, { keepDraft = false, successMessage } = {}) => {
@@ -2036,6 +2075,7 @@ export default function App() {
 						}
 						onDuplicateCollection={(collection) => openDialog({ kind: "duplicate-collection", collection })}
 						onEditCollection={(collection) => openDialog({ kind: "collection-settings", collection })}
+						onExportCollection={exportCollection}
 						onDuplicateFolder={(collection, folder) =>
 							runAggregateEdit(collection, (item) => duplicateFolder(item, folder.id)).then((ok) => {
 								if (ok) toast("Folder duplicated.");
@@ -2296,17 +2336,6 @@ export default function App() {
 								<span className="trace__node" />
 							</div>
 							<div className="trace__content">
-								<ExampleActions
-									busy={mockBusy}
-									canSave={Boolean(activeTab.result?.response)}
-									mockRoute={mockMeta?.route ?? ""}
-									onCopyMockUrl={copyMockUrl}
-									onMockSend={mockSend}
-									onSaveExample={() => {
-										setDialogError("");
-										setExampleDialog({ mode: "from-response", example: null });
-									}}
-								/>
 								<MockResultBanner mock={activeTab.result?.mock ?? null} onCopyMockUrl={copyMockUrl} />
 								{responsePanel(activeTab.result)}
 							</div>
