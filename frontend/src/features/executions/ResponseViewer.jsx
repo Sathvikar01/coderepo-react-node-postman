@@ -17,6 +17,7 @@ import {
 } from "../../shared/ui/index.js";
 import { downloadFile } from "../../shared/utils/download.js";
 import { formatBytes, formatDuration, OUTCOME_LABELS } from "../../shared/utils/format.js";
+import { MissingVariables } from "../variables/MissingVariables.jsx";
 import { isFailureResult } from "../execution-intelligence/investigation-model.js";
 import { ScriptResults } from "../scripts/ScriptResults.jsx";
 import { scriptCounts, scriptResultsOf } from "../scripts/script-results.js";
@@ -329,7 +330,7 @@ function DetailsPanel({ result }) {
 	);
 }
 
-export function ResponseViewer({ actions = null, onCopyUrl, onInvestigate, result }) {
+export function ResponseViewer({ actions = null, onCopyUrl, onInvestigate, result, variableFix = null }) {
 	const [tab, setTab] = useState("body");
 	if (!result) return null;
 	const response = result.response;
@@ -344,7 +345,8 @@ export function ResponseViewer({ actions = null, onCopyUrl, onInvestigate, resul
 	const cookies = setCookiesOf(headers);
 	const warnings = result.warnings ?? [];
 	const outcomeLabel = OUTCOME_LABELS[result.outcome] ?? result.outcome;
-	const guide = result.outcome === "response" && !result.error ? null : failureGuide(result);
+	const missingNames = variableFix && !result.fromHistory && result.error?.code === "VARIABLE_UNKNOWN" ? (result.error.details?.variables ?? []) : [];
+	const guide = missingNames.length > 0 || (result.outcome === "response" && !result.error) ? null : failureGuide(result);
 	const dispatched = result.effectCertainty === "may_have_reached_target";
 	const activeTab = tab === "tests" && !scriptResults ? "body" : tab;
 
@@ -403,6 +405,7 @@ export function ResponseViewer({ actions = null, onCopyUrl, onInvestigate, resul
 						: "From History. Send to replace it with this tab's own result."}
 				</Notice>
 			)}
+			{missingNames.length > 0 && <MissingVariables {...variableFix} className="resp__note" names={missingNames} />}
 			{guide && (
 				<Notice className="resp__note" title={guide.title} tone={guide.tone}>
 					{errorMessage && <span className="resp__error">{errorMessage} </span>}
@@ -410,7 +413,7 @@ export function ResponseViewer({ actions = null, onCopyUrl, onInvestigate, resul
 					{dispatched && !response && " The request may have reached the target before it stopped."}
 				</Notice>
 			)}
-			{!guide && errorMessage && (
+			{!guide && missingNames.length === 0 && errorMessage && (
 				<Notice className="resp__note" tone="warn">
 					{errorMessage}
 				</Notice>
@@ -448,7 +451,7 @@ export function ResponseViewer({ actions = null, onCopyUrl, onInvestigate, resul
 						<BodyPanel key={result.executionId ?? "live"} response={response} />
 					) : (
 						<EmptyState size="sm" title="No response body">
-							{errorMessage ?? "No HTTP response was produced for this send."} The Details tab shows effect certainty and persistence.
+							{dispatched ? "The request left Tracer, but no complete answer came back." : "The request did not leave Tracer."} The Details tab has the full record.
 						</EmptyState>
 					)}
 				</TabPanel>

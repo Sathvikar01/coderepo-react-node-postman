@@ -49,6 +49,21 @@
 	box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--warn) 60%, transparent);
 }
 
+/* On a narrow pane the buttons go below the text. */
+@media (max-width: 767px) {
+	.notice--fix {
+		flex-wrap: wrap;
+	}
+
+	.notice--fix .notice__text {
+		flex-basis: calc(100% - 40px);
+	}
+
+	.notice--fix .notice__action {
+		margin: var(--space-1) 0 2px 24px;
+	}
+}
+
 .vpop {
 	position: fixed;
 	inset: auto;

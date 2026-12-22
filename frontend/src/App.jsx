@@ -133,6 +133,7 @@ import { resolveCapabilities } from "./features/workspaces/workspace-permissions
 import { TracerMark } from "./shared/components/TracerBrand.jsx";
 import { useRovingTabs } from "./shared/hooks/useRovingTabs.js";
 import { usePanelWidth } from "./shared/hooks/usePanelWidth.js";
+import { passWheel } from "./shared/utils/pass-wheel.js";
 import { useSplitPane } from "./shared/hooks/useSplitPane.js";
 
 const RAIL_PANELS = [
@@ -1011,6 +1012,13 @@ export default function App() {
 				result={result}
 				onCopyUrl={copyResolvedUrl}
 				onInvestigate={(executionId) => openInvestigation(executionId)}
+				variableFix={{
+					activeEnvironmentId: state.activeEnvironmentId,
+					environments,
+					onManage: () => openDialog({ kind: "environments" }),
+					onSend: send,
+					onUse: changeEnvironment,
+				}}
 			/>
 		) : (
 			<section aria-label="Response" className="awaiting" data-testid="response-awaiting">
@@ -1047,7 +1055,8 @@ export default function App() {
 			const result = await executionApi.send(input);
 			dispatch({ type: "draft/result", tabId: activeTab.id, executionId, result });
 			setHistoryRefresh((current) => current + 1);
-			if (result.outcome === "validation_error") toast(result.error?.message ?? "The request could not be sent.", "error");
+			// The response area explains it. Only where that area can be out of view, a message says it too.
+			if (result.outcome === "validation_error" && window.matchMedia("(max-width: 767px), (max-height: 560px)").matches) toast(result.error?.message ?? "The request could not be sent.", "error");
 		} catch (error) {
 			if (error.status && error.status < 500) {
 				dispatch({ type: "draft/status", tabId: activeTab.id, executionId, status: "error", error: error.message });
@@ -2406,7 +2415,12 @@ export default function App() {
 							tabIndex={0}
 							title="Drag to resize. Arrow keys adjust. Enter resets."
 						/>
-						<section aria-label="Response" className="trace__stage trace__stage--response" data-state={responseState(activeTab.result)}>
+						<section
+							aria-label="Response"
+							className="trace__stage trace__stage--response"
+							data-state={responseState(activeTab.result)}
+							onWheel={passWheel}
+						>
 							<div aria-hidden="true" className="trace__gutter">
 								<span className="trace__node" />
 							</div>

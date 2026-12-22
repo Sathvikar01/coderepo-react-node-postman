@@ -13,6 +13,15 @@
 	margin-top: var(--space-3);
 }
 
+/* Beside the status there is no room for the hint, and the button lines up with its neighbors. */
+.resp__actions .exactions--empty {
+	margin-top: 0;
+}
+
+.resp__actions .exactions__hint {
+	display: none;
+}
+
 .exactions__hint {
 	color: var(--ink-soft);
 	font-size: var(--text-sm);
