@@ -13,6 +13,19 @@ export function contentTypeOf(headers = []) {
 	return headers.find((header) => String(header.name ?? "").toLowerCase() === "content-type")?.value?.split(";")[0]?.trim() ?? "";
 }
 
+const NAME_MAX = 80;
+
+/** A name for a saved response that no other example has: "Get order 200", then "Get order 200 (2)". */
+export function proposeExampleName(requestName, status, taken = []) {
+	const used = new Set(taken.map((name) => String(name).trim().toLowerCase()));
+	const base = [String(requestName ?? "").trim() || "Request", status].filter(Boolean).join(" ");
+	for (let number = 1; ; number += 1) {
+		const suffix = number === 1 ? "" : ` (${number})`;
+		const name = `${base.slice(0, NAME_MAX - suffix.length)}${suffix}`;
+		if (!used.has(name.toLowerCase())) return name;
+	}
+}
+
 export function responsePayloadFrom(result) {
 	const response = result?.response;
 	if (!response) return null;

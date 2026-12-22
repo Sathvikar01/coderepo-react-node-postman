@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
 	Button,
 	Checkbox,
@@ -22,10 +22,12 @@ import {
 	exampleDraft,
 	fromResponseInput,
 	manualInput,
+	proposeExampleName,
 	responsePayloadFrom,
 	selectableRequestRows,
 	updateInput,
 } from "./example-draft.js";
+import { exampleApi } from "./example.api.js";
 
 function ResponseSummary({ result }) {
 	const payload = responsePayloadFrom(result);
@@ -98,7 +100,24 @@ export function ExampleDialog({
 	const editing = mode === "edit";
 	const fromResponse = mode === "from-response";
 	const initial = exampleDraft(example);
-	const [name, setName] = useState(fromResponse ? `${request?.name ?? "Request"} response` : initial.name);
+	const status = result?.response?.status;
+	const [name, setName] = useState(fromResponse ? proposeExampleName(request?.name, status) : initial.name);
+	const nameEdited = useRef(false);
+
+	// Names are unique. When the first proposal is taken, propose the next free one, but never replace typed text.
+	useEffect(() => {
+		if (!fromResponse) return undefined;
+		let live = true;
+		exampleApi
+			.list()
+			.then((examples) => {
+				if (live && !nameEdited.current) setName(proposeExampleName(request?.name, status, examples.map((item) => item.name)));
+			})
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
+	}, [fromResponse, request?.name, status]);
 	const [match, setMatch] = useState(() => (fromResponse ? { method: request?.method ?? "GET", path: "", query: [], headers: [] } : initial.match));
 	const [response, setResponse] = useState(() => initial.response);
 	const selectable = selectableRequestRows(request);
@@ -155,7 +174,16 @@ export function ExampleDialog({
 				<DialogBody>
 					<div className="exdialog__stack">
 						<Field label="Name">
-							<TextInput data-autofocus maxLength={80} placeholder="Orders, paid" value={name} onChange={(event) => setName(event.target.value)} />
+							<TextInput
+								data-autofocus
+								maxLength={80}
+								placeholder="Orders, paid"
+								value={name}
+								onChange={(event) => {
+									nameEdited.current = true;
+									setName(event.target.value);
+								}}
+							/>
 						</Field>
 
 						{fromResponse ? (

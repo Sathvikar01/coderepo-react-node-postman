@@ -122,7 +122,7 @@ import {
 } from "./features/workspace/workspace-workflow.js";
 import { WorkspaceDialogs } from "./features/workspace/WorkspaceDialogs.jsx";
 import { RemoteChangeBanner } from "./features/versions/RemoteChangeBanner.jsx";
-import { classifyResourceEvent, RESOURCE_EVENT } from "./features/versions/event-reconciliation.js";
+import { classifyResourceEvent, remoteUpdateText, RESOURCE_EVENT } from "./features/versions/event-reconciliation.js";
 import { useWorkspaceEvents } from "./features/versions/useWorkspaceEvents.js";
 import { VersionsDialog } from "./features/versions/VersionsDialog.jsx";
 import { WorkspaceHeader } from "./features/workspace/WorkspaceHeader.jsx";
@@ -750,9 +750,8 @@ export default function App() {
 				return;
 			}
 			dispatch({ type: "collection/remote-updated", collectionId: fresh._id, name: fresh.name, revision: fresh.revision });
-			if (shown > 0 && (action === "collection.updated" || action === "collection.restored")) {
-				toast(`${event.actorName ?? "A collaborator"} updated ${fresh.name} · v${fresh.revision}.`, "info");
-			}
+			const news = remoteUpdateText(event, shown, fresh);
+			if (news) toast(news, "info");
 			return;
 		}
 		if (action.startsWith("environment.")) {
@@ -765,10 +764,9 @@ export default function App() {
 			// another session's change should reload and announce.
 			const seen = environments.find((item) => item._id === event.resourceId)?.revision;
 			if (classifyResourceEvent(event, { clientOrigin: ownClientOrigin, seen }) !== RESOURCE_EVENT.APPLY) return;
-			await refreshEnvironments();
-			if (action === "environment.updated" || action === "environment.restored") {
-				toast(`${event.actorName ?? "A collaborator"} updated the environment${event.revision ? ` · v${event.revision}` : ""}.`, "info");
-			}
+			const latest = await refreshEnvironments();
+			const news = remoteUpdateText(event, seen, latest?.find((item) => item._id === event.resourceId));
+			if (news) toast(news, "info");
 			return;
 		}
 		if (action.startsWith("review.")) {

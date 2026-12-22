@@ -238,7 +238,7 @@ await waitFor(
 	'document.querySelector(' + JSON.stringify(contentTypeValueSelector) + ')?.value === "application/json; charset=utf-8"',
 	"tracked existing header changed",
 );
-await waitFor('document.body.textContent.includes("Unsaved changes.")', "dirty saved request");
+await waitFor('document.querySelector("[data-testid=unsaved-hint]")?.textContent.includes("Unsaved changes")', "dirty saved request");
 
 await clickText("[data-testid=request-identity] button", "Save", "Save request");
 await waitFor(

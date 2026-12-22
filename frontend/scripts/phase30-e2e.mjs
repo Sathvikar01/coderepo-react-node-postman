@@ -177,7 +177,7 @@ await waitFor('[...document.querySelectorAll("dialog[open]")].some((node) => nod
 await pressEscape();
 pass("Runtime opens");
 
-await click('[aria-label="New request"]', "New request");
+await click("[data-testid=new-request]", "New request");
 await waitFor('document.querySelector("[data-testid=request-builder]") !== null', "request builder");
 await setInput("[data-testid=request-url]", "http://127.0.0.1:8000/demo/v1/examples/text");
 pass("new request works");

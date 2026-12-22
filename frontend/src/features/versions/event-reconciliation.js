@@ -30,3 +30,11 @@ export function classifyResourceEvent(event, { clientOrigin = null, dirty = fals
 	if (isOwnSessionEvent(event, clientOrigin)) return RESOURCE_EVENT.SELF;
 	return dirty ? RESOURCE_EVENT.NOTICE : RESOURCE_EVENT.APPLY;
 }
+
+// The text for a change by another session, or null when it is not news here.
+// `shown` is the revision on screen before the reload. Without it, this session
+// did not show the resource, so the change is only a new or already deleted item.
+export function remoteUpdateText(event, shown, fresh) {
+	if (!shown || !fresh || !/\.(updated|restored)$/.test(event?.action ?? "")) return null;
+	return `${event.actorName ?? "A collaborator"} updated ${fresh.name} · v${fresh.revision}.`;
+}
