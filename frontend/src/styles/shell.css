@@ -1283,6 +1283,9 @@
 		left: 0;
 		width: 100vw;
 		box-shadow: none;
+		/* One layer for the whole life of the panel. Without it, Chromium can leave a
+		   strip of the previous panel over the bottom bar after the slide. */
+		will-change: transform;
 	}
 
 	.shell[data-nav="closed"] .navigator {

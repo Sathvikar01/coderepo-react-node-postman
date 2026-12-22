@@ -28,6 +28,7 @@ import {
 } from "../../shared/ui/index.js";
 import { formatDuration, OUTCOME_LABELS, relativeTime } from "../../shared/utils/format.js";
 import { canInvestigateHistoryItem } from "../execution-intelligence/investigation-model.js";
+import { DEFAULT_REQUEST_NAME } from "../workspace/workspace-reducer.js";
 import { historyApi } from "./history.api.js";
 import { groupByDay, historyEmptyMessage, timeInDay, urlParts } from "./history-view.js";
 
@@ -255,8 +256,10 @@ export function HistoryPanel({ compareBaseId, onAnalyze, onCompare, onDelete, on
 						{group.items.map((item) => {
 							const isBase = compareBaseId === item.executionId;
 							const { host, path } = urlParts(item.displayUrl);
-							const title = item.name || path || "Untitled";
-							const subPath = item.name && item.name !== path ? path : "";
+							// The default name says nothing, so an unsaved request shows its path as the title.
+							const named = Boolean(item.name) && item.name !== DEFAULT_REQUEST_NAME;
+							const title = (named && item.name) || path || DEFAULT_REQUEST_NAME;
+							const subPath = named && item.name !== path ? path : "";
 							const duration = item.durationMs != null ? formatDuration(item.durationMs) : "";
 							return (
 								<li className={`navrow history__row${isBase ? " is-selected" : ""}`} data-testid="history-item" key={item.executionId}>
