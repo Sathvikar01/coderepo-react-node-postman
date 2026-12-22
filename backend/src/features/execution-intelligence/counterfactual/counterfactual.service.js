@@ -59,9 +59,9 @@ export function createCounterfactualService({
 		/**
 		 * @param {string} profileId
 		 * @param {{ baseExecutionId: string, candidateExecutionId: string, predicate?: object, targetMode?: "execution"|"mock", allowUnsafeLocal?: boolean, maxProbes?: number }} input
-		 * @param {{ signal?: AbortSignal|null }} [options]
+		 * @param {{ signal?: AbortSignal|null, workspaceId?: string|null }} [options]
 		 */
-		async analyze(profileId, input = {}, { signal = null } = {}) {
+		async analyze(profileId, input = {}, { signal = null, workspaceId = null } = {}) {
 			if (!input.baseExecutionId || !input.candidateExecutionId)
 				throw new AppError(400, "COUNTERFACTUAL_INPUT", "Both base and candidate execution identifiers are required.");
 			if (input.baseExecutionId === input.candidateExecutionId)
@@ -106,7 +106,7 @@ export function createCounterfactualService({
 								: {}),
 						},
 					},
-					{ rateLimit: false, visible: false },
+					{ rateLimit: false, visible: false, workspaceId },
 				);
 			};
 

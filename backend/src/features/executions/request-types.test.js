@@ -6,7 +6,8 @@ import { initConfig } from "../../shared/config/index.js";
 import { LIMITS } from "../../shared/utils/limits.js";
 import { requestDefinitionSchema } from "../../shared/utils/schemas.js";
 import { demoRouter } from "../demo/demo.routes.js";
-import { createOAuth2Service } from "../oauth/oauth2.service.js";
+import { oauthCallbackRouter } from "../oauth/oauth2.routes.js";
+import { createOAuth2Service, oauth2Service } from "../oauth/oauth2.service.js";
 import { createSessionVariableStore } from "../variables/session-variables.js";
 import { createOperationRegistry } from "./active-registry.js";
 import { digestAuthorization, selectDigestChallenge } from "./digest-auth.js";
@@ -32,6 +33,7 @@ beforeAll(async () => {
 		next();
 	});
 	app.use("/demo", express.json(), demoRouter);
+	app.use("/api/v1/oauth2/callback", oauthCallbackRouter);
 	app.use((error, request, response, next) => response.status(error.statusCode ?? 500).json({ error: { code: error.code } }));
 	server = http.createServer(app);
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -264,6 +266,36 @@ describe("digest", () => {
 		expect(wrong.response.status).toBe(401);
 	});
 
+	test("a username cannot add a header line", async () => {
+		const { send } = harness({ environment: withSecrets });
+		const result = await send(draft({ urlTemplate: `${origin}/demo/v1/auth/digest` }), { authOverride: { mode: "digest", usernameTemplate: "tracer\r\nX-Injected: 1", passwordTemplate: "p" } });
+		expect(result).toMatchObject({ effectCertainty: "not_dispatched", error: { code: "AUTH_INVALID" } });
+	});
+
+	test("a username outside ASCII gives an answer or a clear error", async () => {
+		const { send } = harness({ environment: withSecrets });
+		for (const usernameTemplate of ["jürgen", "名前"]) {
+			const result = await send(draft({ urlTemplate: `${origin}/demo/v1/auth/digest` }), { authOverride: { mode: "digest", usernameTemplate, passwordTemplate: "p" } });
+			expect(result.response?.status ?? result.error?.code).toBe(401);
+		}
+	});
+
+	test("an echoed Digest hash does not stay in the history", async () => {
+		let hash = null;
+		const echo = http.createServer((request, response) => {
+			hash = request.headers.authorization?.match(/response="([0-9a-f]+)"/)?.[1] ?? null;
+			if (!hash) return response.writeHead(401, { "WWW-Authenticate": 'Digest realm="r", nonce="n", qop="auth"' }).end();
+			response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ hash }));
+		});
+		await new Promise((resolve) => echo.listen(0, "127.0.0.1", resolve));
+		const { send } = harness({ environment: withSecrets });
+		const result = await send(draft({ urlTemplate: `http://127.0.0.1:${echo.address().port}/`, auth: { mode: "digest", usernameTemplate: "tracer", passwordTemplate: "{{secret}}" } }));
+		echo.close();
+		expect(result.response.status).toBe(200);
+		expect(hash).toHaveLength(32);
+		expect(JSON.stringify(result.record)).not.toContain(hash);
+	});
+
 	test("an explicit Authorization header conflicts", async () => {
 		const { send } = harness({ environment: withSecrets });
 		const auth = { mode: "digest", usernameTemplate: "tracer", passwordTemplate: "{{secret}}" };
@@ -291,6 +323,32 @@ describe("OAuth 2.0", () => {
 		expect(requestDefinitionSchema.safeParse(draft({ auth: auth() })).success).toBe(true);
 		expect(requestDefinitionSchema.safeParse(draft({ auth: auth({ clientSecretTemplate: "literal" }) })).success).toBe(false);
 		expect(requestDefinitionSchema.safeParse(draft({ auth: auth({ grant: "password", passwordTemplate: "literal" }) })).success).toBe(false);
+	});
+
+	test("a password left behind by another grant is not saved", () => {
+		expect(requestDefinitionSchema.safeParse(draft({ auth: auth({ passwordTemplate: "literal" }) })).success).toBe(false);
+		expect(requestDefinitionSchema.safeParse(draft({ auth: auth({ passwordTemplate: "{{secret}}" }) })).success).toBe(true);
+	});
+
+	test("a token request that fails after a cancel does not stop the server", async () => {
+		const unhandled = [];
+		const listen = (error) => unhandled.push(error);
+		process.on("unhandledRejection", listen);
+		let cancel;
+		const oauth = {
+			accessToken: async () => {
+				cancel();
+				throw new Error("late failure");
+			},
+		};
+		const { service } = harness({ environment: withSecrets, oauth });
+		const executionId = randomUUID();
+		cancel = () => service.cancel("profile", executionId);
+		const result = await service.send("profile", { executionId, tabId: "tab", draftVersion: 1, request: draft({ urlTemplate: protectedUrl(), auth: auth() }), context: { environmentId: "a".repeat(24) } }, {});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		process.off("unhandledRejection", listen);
+		expect(result.outcome).toBe("cancelled");
+		expect(unhandled).toEqual([]);
 	});
 
 	test("client credentials and password grants get a token once and reuse it", async () => {
@@ -328,14 +386,81 @@ describe("OAuth 2.0", () => {
 		expect((await send(request)).error.code).toBe("OAUTH_SIGN_IN_REQUIRED");
 		const owner = { profileId: "profile", workspaceId: null };
 		const resolved = await service.resolveRequestAuth("profile", { request, context: { environmentId: "a".repeat(24) } });
-		const { authorizationUrl } = oauth.authorize(owner, resolved, `${origin}/api/v1/oauth2/callback`);
-		const redirect = await fetch(authorizationUrl, { redirect: "manual" });
-		const callback = new URL(redirect.headers.get("location"));
-		const answer = { state: callback.searchParams.get("state"), code: callback.searchParams.get("code") };
+		const signIn = async () => {
+			const { authorizationUrl, browserKey } = oauth.authorize(owner, resolved, `${origin}/api/v1/oauth2/callback`);
+			expect(authorizationUrl).not.toContain(browserKey);
+			const redirect = await fetch(authorizationUrl, { redirect: "manual" });
+			const callback = new URL(redirect.headers.get("location"));
+			return { state: callback.searchParams.get("state"), code: callback.searchParams.get("code"), browserKey };
+		};
+		// A link that another person started must not end in this browser.
+		for (const browserKey of [null, "wrong"])
+			await expect(oauth.complete({ ...(await signIn()), browserKey })).rejects.toMatchObject({ code: "OAUTH_BROWSER_MISMATCH" });
+		expect(oauth.status(owner, resolved)).toEqual({ state: "none" });
+		const answer = await signIn();
 		expect((await oauth.complete(answer)).state).toBe("valid");
 		await expect(oauth.complete(answer)).rejects.toMatchObject({ code: "OAUTH_STATE_INVALID" });
 		expect((await send(request)).json.data).toMatchObject({ authenticated: true, grant: "authorization_code" });
 		expect(oauth.status({ ...owner, profileId: "someone-else" }, resolved)).toEqual({ state: "none" });
+	});
+
+	test("only a refusal of the provider ends a sign-in, and callers share one renewal", async () => {
+		let time = Date.now();
+		let answer = null;
+		let renewals = 0;
+		const json = (status, body) => ({ ok: true, state: { status, headers: [{ name: "Content-Type", value: "application/json" }] }, encoded: Buffer.from(JSON.stringify(body)) });
+		const transport = async ({ body }) => {
+			if (!String(body).includes("refresh_token")) return json(200, { access_token: "first", refresh_token: "keep", expires_in: 60 });
+			renewals += 1;
+			return answer;
+		};
+		const oauth = createOAuth2Service({ policy, localRuntime, transport, now: () => time });
+		const owner = { profileId: "profile", workspaceId: null };
+		const resolved = auth({ grant: "authorization_code", clientSecretTemplate: "" });
+		const { state, browserKey } = oauth.authorize(owner, resolved, `${origin}/api/v1/oauth2/callback`);
+		await oauth.complete({ state, browserKey, code: "code" });
+		time += 120_000;
+
+		answer = { ok: false, error: { kind: "timeout", message: "No answer." } };
+		await expect(oauth.accessToken(owner, resolved)).rejects.toMatchObject({ code: "TIMEOUT" });
+		answer = json(503, {});
+		await expect(oauth.accessToken(owner, resolved)).rejects.toMatchObject({ code: "OAUTH_TOKEN_FAILED" });
+		expect(oauth.status(owner, resolved).state).toBe("renewable");
+
+		renewals = 0;
+		answer = json(200, { access_token: "second", expires_in: 60 });
+		expect(await Promise.all([oauth.accessToken(owner, resolved), oauth.accessToken(owner, resolved)])).toEqual(["second", "second"]);
+		expect(renewals).toBe(1);
+
+		time += 120_000;
+		answer = json(400, { error: "invalid_grant" });
+		await expect(oauth.accessToken(owner, resolved)).rejects.toMatchObject({ code: "OAUTH_SIGN_IN_REQUIRED" });
+		expect(oauth.status(owner, resolved)).toEqual({ state: "none" });
+	});
+
+	test("one profile cannot push out the sign-ins of another", async () => {
+		const oauth = createOAuth2Service({ policy, localRuntime });
+		const start = (profileId) => oauth.authorize({ profileId, workspaceId: null }, auth({ grant: "authorization_code" }), `${origin}/api/v1/oauth2/callback`);
+		const other = start("other");
+		const first = start("busy");
+		for (let index = 0; index < 250; index += 1) start("busy");
+		const refused = (started) => oauth.complete({ ...started, error: "access_denied" });
+		await expect(refused(first)).rejects.toMatchObject({ code: "OAUTH_STATE_INVALID" });
+		await expect(refused(other)).rejects.toMatchObject({ code: "OAUTH_SIGN_IN_FAILED" });
+	});
+
+	test("the callback page needs the cookie of the browser that started the sign-in", async () => {
+		const start = () => oauth2Service.authorize({ profileId: "p", workspaceId: null }, auth({ grant: "authorization_code" }), `${origin}/api/v1/oauth2/callback`);
+		const open = async ({ state }, cookie) => {
+			const response = await fetch(`${origin}/api/v1/oauth2/callback?state=${state}&error=access_denied`, { headers: cookie ? { cookie } : {} });
+			return { text: await response.text(), cleared: response.headers.get("set-cookie") };
+		};
+		expect((await open(start())).text).toContain("started in another browser");
+		const started = start();
+		const name = `tracer_oauth_${started.state.slice(0, 16)}`;
+		const page = await open(started, `a=1; ${name}=${started.browserKey}`);
+		expect(page.text).toContain("did not allow the sign-in");
+		expect(page.cleared).toContain(`${name}=;`);
 	});
 
 	test("a script address cannot be used for sign-in", () => {

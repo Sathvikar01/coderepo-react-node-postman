@@ -1,5 +1,6 @@
 import { Field, Select } from "../../shared/ui/index.js";
 import { VariableInput } from "../variables/VariableInput.jsx";
+import { grantPatch } from "./request-checks.js";
 import { OAUTH2_GRANTS } from "./request-model.js";
 
 const PLACEMENTS = [
@@ -50,7 +51,7 @@ export function AuthFields({ auth, errorFor = () => null, onChange, secretType =
 		return (
 			<>
 				<Field label="Grant">
-					<Select options={OAUTH2_GRANTS} value={auth.grant} onChange={(event) => update({ grant: event.target.value })} />
+					<Select options={OAUTH2_GRANTS} value={auth.grant} onChange={(event) => update(grantPatch(auth, event.target.value))} />
 				</Field>
 				{signIn && text("authorizationUrlTemplate", "Sign-in URL", { placeholder: "https://login.example.com/authorize" })}
 				{text("tokenUrlTemplate", "Token URL", { placeholder: "https://login.example.com/oauth/token" })}

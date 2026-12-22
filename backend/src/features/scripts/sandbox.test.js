@@ -226,6 +226,24 @@ describe("script sandbox", () => {
 		expect(result.output.headers).toHaveLength(100);
 	});
 
+	test("a thrown value cannot run code outside the time limit", () => {
+		const run = (source) => runSandboxedScript({ source, phase: "test", input: input() });
+		const again = "{ get message() { throw this; } }";
+		// Inside the script the other results are kept.
+		const kept = run(`console.log("before"); throw ${again};`);
+		expect(kept).toMatchObject({ ok: true, error: { code: "SCRIPT_ERROR", message: "The script threw a value that cannot be shown." } });
+		expect(kept.output.console).toHaveLength(1);
+		// This source closes the wrapper and throws at the top level.
+		const escaped = (value) => run(`}).call(undefined); } catch (x) {} throw ${value}; try { (function () {`);
+		expect(escaped(again).error.code).toBe("SCRIPT_ERROR");
+		const start = Date.now();
+		expect(escaped("{ get message() { while (true) {} } }").error).toBeTruthy();
+		expect(escaped("Object.create(new Proxy({}, { get() { while (true) {} }, getPrototypeOf() { while (true) {} } }))").error).toBeTruthy();
+		expect(Date.now() - start).toBeLessThan(1000);
+		expect(run("let let = 1;").error.code).toBe("SCRIPT_SYNTAX_ERROR");
+		expect(run("while (true) {}").error.code).toBe("SCRIPT_TIMEOUT");
+	});
+
 	test("rejects scripts above the source size limit", () => {
 		const result = run(`pm.console.log("${"x".repeat(33 * 1024)}");`);
 		expect(result.ok).toBe(false);

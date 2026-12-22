@@ -152,7 +152,7 @@ export function createInvestigationService({
 		return record;
 	}
 
-	function makeProbe(profileId, sourceRecord, input, signal, collector) {
+	function makeProbe(profileId, sourceRecord, input, { signal, collector, workspaceId }) {
 		let attempt = 0;
 		return async (candidate) => {
 			attempt += 1;
@@ -180,7 +180,7 @@ export function createInvestigationService({
 							environmentRevision: sourceRecord.context?.environment?.environmentRevision ?? null,
 						},
 					},
-					{ rateLimit: false, visible: false, signal },
+					{ rateLimit: false, visible: false, signal, workspaceId },
 				);
 			}
 			const value = result && result.executionId ? result : { ...result, executionId };
@@ -189,7 +189,7 @@ export function createInvestigationService({
 		};
 	}
 
-	async function run(profileId, entry, failingRecord, input) {
+	async function run(profileId, entry, failingRecord, input, workspaceId) {
 		const controller = new AbortController();
 		ACTIVE.set(entry.investigationId, controller);
 		const stageOutputs = { completed: ["preparing"], interruptedAt: null };
@@ -277,7 +277,7 @@ export function createInvestigationService({
 							allowUnsafeConfirm: input.allowUnsafeConfirm,
 							maxProbes: input.probeBudget,
 						},
-						{ signal: controller.signal },
+							{ signal: controller.signal, workspaceId },
 					);
 					stages.counterfactual = {
 						available: true,
@@ -339,7 +339,7 @@ export function createInvestigationService({
 			const permission = probePermission(failingRecord, input);
 			if (permission.allowed) {
 				const minimizationProbeIds = [];
-				const probe = makeProbe(profileId, failingRecord, input, controller.signal, minimizationProbeIds);
+				const probe = makeProbe(profileId, failingRecord, input, { signal: controller.signal, collector: minimizationProbeIds, workspaceId });
 				try {
 					const result = await minimize({
 						request: failingRecord.request,
@@ -421,7 +421,7 @@ export function createInvestigationService({
 			await beginStage("reproducibility");
 			if (permission.allowed) {
 				const reproProbeIds = [];
-				const probe = makeProbe(profileId, failingRecord, input, controller.signal, reproProbeIds);
+				const probe = makeProbe(profileId, failingRecord, input, { signal: controller.signal, collector: reproProbeIds, workspaceId });
 				const appliedTo = rawMinimizedRequest ? "minimized" : "failing";
 				let series;
 				try {
@@ -581,7 +581,7 @@ export function createInvestigationService({
 		}
 	}
 
-	async function start(profileId, input) {
+	async function start(profileId, input, { workspaceId = null } = {}) {
 		const parsed = parseInvestigationInput(input);
 		const failingRecord = await loadRecordOrFail(profileId, parsed.failingExecutionId, "INVESTIGATION_TARGET_NOT_FOUND");
 		if (parsed.goodExecutionId) await loadRecordOrFail(profileId, parsed.goodExecutionId, "INVESTIGATION_BASELINE_NOT_FOUND");
@@ -601,7 +601,7 @@ export function createInvestigationService({
 			finishedAt: null,
 			expiresAt: new Date(now.getTime() + getConfig().execution.retentionDays * 24 * 60 * 60 * 1000),
 		});
-		run(profileId, created, failingRecord, parsed).catch(() => undefined);
+		run(profileId, created, failingRecord, parsed, workspaceId).catch(() => undefined);
 		return serializeRecord(created);
 	}
 

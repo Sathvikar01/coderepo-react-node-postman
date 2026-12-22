@@ -1,3 +1,4 @@
+import { types } from "node:util";
 import vm from "node:vm";
 import { LIMITS, utf8Bytes } from "../../shared/utils/limits.js";
 import { scanForbiddenTokens } from "./script-scanner.js";
@@ -65,11 +66,15 @@ const API_SOURCE = `
 		return text.length > __limits.textFieldChars ? text.slice(0, __limits.textFieldChars) : text;
 	}
 	function __describeError(error) {
-		if (error && typeof error === "object" && error.__expectation === true) {
-			return { code: "EXPECTATION_FAILED", message: String(error.message || "Assertion failed.") };
+		try {
+			if (error && typeof error === "object" && error.__expectation === true) {
+				return { code: "EXPECTATION_FAILED", message: String(error.message || "Assertion failed.") };
+			}
+			var message = error && error.message !== undefined ? String(error.message) : String(error);
+			return { code: "SCRIPT_ERROR", message: message || "The script threw an error." };
+		} catch (nested) {
+			return { code: "SCRIPT_ERROR", message: "The script threw a value that cannot be shown." };
 		}
-		var message = error && error.message !== undefined ? String(error.message) : String(error);
-		return { code: "SCRIPT_ERROR", message: message || "The script threw an error." };
 	}
 	function __consoleText(value) {
 		if (value === undefined) return "undefined";
@@ -657,12 +662,41 @@ export function normalizeSandboxOutput(value) {
 	return output;
 }
 
+// True for an error of this process, for example a timeout. It runs no code of the
+// thrown value: `instanceof` would, when a proxy is in the prototype chain.
+function isHostError(value) {
+	for (let step = value; step !== null && typeof step === "object"; step = Object.getPrototypeOf(step)) {
+		if (types.isProxy(step)) return false;
+		if (step === Error.prototype) return true;
+	}
+	return false;
+}
+
+const DESCRIBE_TIMEOUT_MS = 50;
+const DESCRIBE_THROWN = `(function () {
+	var error = thrown;
+	return JSON.stringify([String(error && error.name), String(error && error.message !== undefined ? error.message : error)]);
+})()`;
+
+// A script can throw an object whose properties run code or throw again. It is read in
+// a new VM context, under a short time limit, and only text comes back.
+function describeThrown(error) {
+	if (isHostError(error)) return { name: error.name, code: error.code, message: String(error.message) };
+	try {
+		const context = vm.createContext(Object.assign(Object.create(null), { thrown: error }), { codeGeneration: { strings: false, wasm: false } });
+		const [name, message] = JSON.parse(vm.runInContext(DESCRIBE_THROWN, context, { timeout: DESCRIBE_TIMEOUT_MS }));
+		return { name, message };
+	} catch {
+		return { message: "The script threw a value that cannot be shown." };
+	}
+}
+
 export function classifySandboxError(error) {
-	const message = error?.message !== undefined ? String(error.message) : String(error ?? "Sandbox failure.");
-	if (error?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" || /timed out/i.test(message)) {
+	const { name, code, message } = describeThrown(error);
+	if (code === "ERR_SCRIPT_EXECUTION_TIMEOUT" || /timed out/i.test(message)) {
 		return { code: "SCRIPT_TIMEOUT", message: `The script exceeded its ${SANDBOX_LIMITS.timeoutMs} ms execution budget.` };
 	}
-	if (error?.name === "SyntaxError" || error instanceof SyntaxError) {
+	if (name === "SyntaxError") {
 		return { code: "SCRIPT_SYNTAX_ERROR", message: `The script could not be compiled: ${message}` };
 	}
 	return { code: "SCRIPT_ERROR", message };

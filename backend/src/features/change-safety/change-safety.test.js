@@ -137,6 +137,7 @@ function fixtureService(overrides = {}) {
 		environments: {
 			get: async (id) => (id === SOURCE_ENV ? sourceEnvironment : targetEnvironment),
 		},
+		globalVariables: { forExecution: async () => null },
 		versions: {
 			get: async (_type, _id, revision) =>
 				revision === 1
@@ -280,6 +281,14 @@ const input = {
 };
 
 describe("Phase 54 change-safety workflow", () => {
+	test("a request can use a global variable", async () => {
+		const withGlobal = { ...collection, requests: [{ ...request(), urlTemplate: "{{global_url}}/orders" }] };
+		const variables = [{ id: "g", key: "global_url", kind: "plain", value: "https://api.test", enabled: true }];
+		const analyze = (globals) => fixtureService({ collections: { get: async () => withGlobal }, globalVariables: { forExecution: async () => globals } }).service.analyze(PROFILE, { workspaceId: WORKSPACE }, input);
+		expect((await analyze({ variables })).compileErrors).toEqual([]);
+		expect((await analyze(null)).compileErrors[0].code).toBe("VARIABLE_UNKNOWN");
+	});
+
 	test("analysis composes saved versions into Impact, Drift, safety policy, plan and contract status", async () => {
 		const { service } = fixtureService();
 		const result = await service.analyze(PROFILE, { workspaceId: WORKSPACE }, input);

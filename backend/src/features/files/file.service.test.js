@@ -36,6 +36,16 @@ describe("file service", () => {
 		expect(await service.missing("w", [file.fileId, "f".repeat(24)])).toEqual(["f".repeat(24)]);
 	});
 
+	test("refuses files over 10 MiB in total before it loads them", async () => {
+		const id = "a".repeat(24);
+		const repository = { ...memory({ stored: [{ _id: id, size: LIMITS.fileBytes }] }), load: () => { throw new Error("must not load"); } };
+		const rows = (enabled) => Array.from({ length: 3 }, () => ({ type: "file", enabled, file: { fileId: id } }));
+		const forBody = (list) => createFileService({ repository }).forBody("w", { mode: "formdata", rows: list });
+		await expect(forBody(rows(true))).rejects.toMatchObject({ code: "BODY_TOO_LARGE", details: { actual: 3 * LIMITS.fileBytes } });
+		// A disabled row is not sent, so its file is not loaded.
+		expect((await forBody(rows(false))).size).toBe(0);
+	});
+
 	test("keeps only a safe file name and content type", async () => {
 		const service = createFileService({ repository: memory() });
 		expect(await upload(service, { name: "../../etc/pa\u0000ss\r\nwd", contentType: "text/html\r\nX: 1" })).toMatchObject({ name: "passwd", contentType: "application/octet-stream" });

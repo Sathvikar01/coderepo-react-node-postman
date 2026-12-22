@@ -114,6 +114,8 @@ describe("Postman collections", () => {
 				request("Key header", { header: [{ key: "X-Api-Key", value: "live-token-7" }] }),
 				request("Query", { url: "https://api.test/items?api_key=live-token-3" }),
 				request("Reference", { auth: { type: "bearer", bearer: [{ key: "token", value: "{{token}}" }] } }),
+				request("Form", { method: "POST", body: { mode: "urlencoded", urlencoded: [{ key: "client_secret", value: "live-token-8" }] } }),
+				request("Parts", { method: "POST", body: { mode: "formdata", formdata: [{ key: "refresh_token", value: "live-token-9", type: "text" }] } }),
 			],
 			{
 				auth: { type: "basic", basic: { username: "ada", password: "live-token-4" } },
@@ -126,7 +128,7 @@ describe("Postman collections", () => {
 		const result = await imported(data);
 		expect(JSON.stringify(result)).not.toContain("live-token");
 		const [shop] = result.collections;
-		const [bearer, same, header, keyHeader, query, reference] = shop.requests;
+		const [bearer, same, header, keyHeader, query, reference, form, parts] = shop.requests;
 		expect(bearer.auth).toEqual({ mode: "bearer", tokenTemplate: "{{access_token}}" });
 		expect(same.auth).toEqual(bearer.auth);
 		// The collection sends Basic, so the header of the request would be a second Authorization header.
@@ -134,9 +136,11 @@ describe("Postman collections", () => {
 		expect(keyHeader.headers[0].value).toBe("{{x_api_key}}");
 		expect(query.query[0]).toMatchObject({ key: "api_key", value: "{{api_key}}" });
 		expect(reference.auth.tokenTemplate).toBe("{{token}}");
+		expect(form.body.rows[0]).toMatchObject({ key: "client_secret", value: "{{client_secret}}" });
+		expect(parts.body.rows[0]).toMatchObject({ key: "refresh_token", value: "{{refresh_token}}", type: "text" });
 		expect(shop.auth).toEqual({ mode: "basic", usernameTemplate: "{{username}}", passwordTemplate: "{{password}}" });
 		expect(shop.variables.every((row) => row.value === "")).toBe(true);
-		expect(result.notes.find((note) => note.code === "secrets").count).toBe(8);
+		expect(result.notes.find((note) => note.code === "secrets").count).toBe(10);
 
 		const kept = await imported(data, { keepSecrets: true });
 		const values = Object.fromEntries(kept.collections[0].variables.map((row) => [row.key, row.value]));

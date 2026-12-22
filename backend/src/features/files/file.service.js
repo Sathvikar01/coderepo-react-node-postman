@@ -8,7 +8,7 @@ import { StoredFile } from "./file.model.js";
 
 // An open draft can use a file that no saved request uses yet, so a new file is
 // never removed to make room.
-const UNUSED_AGE_MS = 24 * 60 * 60 * 1000;
+const UNUSED_AGE_MS = 60 * 60 * 1000;
 
 const reference = (file) => ({
 	fileId: String(file._id),
@@ -24,7 +24,7 @@ export const fileRepository = {
 	usage: async (workspaceId) => StoredFile.find({ workspaceId }, { size: 1, createdAt: 1 }).sort({ createdAt: 1 }).lean(),
 	remove: (workspaceId, ids) => StoredFile.deleteMany({ workspaceId, _id: { $in: ids } }),
 	load: (workspaceId, ids) => StoredFile.find({ workspaceId, _id: { $in: ids } }).lean(),
-	present: (workspaceId, ids) => StoredFile.find({ workspaceId, _id: { $in: ids } }, { _id: 1 }).lean(),
+	present: (workspaceId, ids) => StoredFile.find({ workspaceId, _id: { $in: ids } }, { _id: 1, size: 1 }).lean(),
 	usedIds: async (workspaceId) => {
 		const collections = await Collection.find({ workspaceId }, { "requests.body": 1 }).lean();
 		return new Set(collections.flatMap((collection) => (collection.requests ?? []).flatMap((request) => bodyFiles(request.body).map((file) => file.fileId))));
@@ -48,7 +48,7 @@ export function createFileService({ repository = fileRepository, now = Date.now 
 			count -= 1;
 		}
 		if (full())
-			throw new AppError(413, "FILE_STORAGE_FULL", "This workspace has no room for more files. Remove files from saved requests, then try again.", {
+			throw new AppError(413, "FILE_STORAGE_FULL", "This workspace has no room for more files. Remove files from saved requests, or try again in an hour: unused files are removed then.", {
 				limitBytes: LIMITS.filesPerWorkspaceBytes,
 				limitFiles: LIMITS.filesPerWorkspace,
 			});
@@ -77,8 +77,14 @@ export function createFileService({ repository = fileRepository, now = Date.now 
 		},
 		/** The stored bytes of every file a body uses, by file identifier. */
 		async forBody(workspaceId, body) {
-			const ids = [...new Set(bodyFiles(body).map((file) => file.fileId).filter(Boolean))];
-			if (!workspaceId || ids.length === 0) return new Map();
+			const used = bodyFiles(body, { sent: true }).map((file) => file.fileId).filter(Boolean);
+			if (!workspaceId || used.length === 0) return new Map();
+			const ids = [...new Set(used)];
+			// The sizes are checked first: 100 rows of 5 MiB must not be loaded to be refused.
+			const sizes = new Map((await repository.present(workspaceId, ids)).map((file) => [String(file._id), file.size]));
+			const actual = used.reduce((total, id) => total + (sizes.get(String(id)) ?? 0), 0);
+			if (actual > LIMITS.uploadBodyBytes)
+				throw new AppError(413, "BODY_TOO_LARGE", "The files of this request exceed 10 MiB.", { limit: LIMITS.uploadBodyBytes, actual, unit: "bytes", scope: "request-body" });
 			const files = await repository.load(workspaceId, ids);
 			return new Map(files.map((file) => [String(file._id), { ...reference(file), data: Buffer.from(file.data.buffer ?? file.data) }]));
 		},

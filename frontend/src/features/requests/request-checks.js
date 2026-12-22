@@ -8,6 +8,14 @@ import { credentialFields } from "./request-model.js";
 // Same pattern as CREDENTIAL_REFERENCE in schemas.js: the field must contain a {{variable}}.
 export const CREDENTIAL_REFERENCE = /\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}/;
 
+// The change for another OAuth grant. The other grants hide the password field, so a
+// password typed there must not stay in the request. A variable reference holds no
+// secret, so it is kept.
+export const grantPatch = (auth, grant) => ({
+	grant,
+	...(grant !== "password" && !CREDENTIAL_REFERENCE.test(auth.passwordTemplate ?? "") ? { passwordTemplate: "" } : {}),
+});
+
 export const REFERENCE_MESSAGE = "Use a variable, such as {{orders_token}}. Typed credentials are never saved.";
 export const KEY_NAME_MESSAGE = "Enter a key name.";
 export const PATH_VALUE_MESSAGE = "Enter a value.";

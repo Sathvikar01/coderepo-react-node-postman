@@ -89,6 +89,8 @@ function interpolateKey(template, map, field, trace, missing, redactionValues) {
 	return result.unresolved ? null : result.output;
 }
 
+const HEADER_CONTROL = /[\u0000-\u001f\u007f]/;
+
 function ensureHeaderSafety(name, value) {
 	const trimmed = name.trim();
 	if (!trimmed || !TOKEN.test(trimmed)) throw new AppError(400, "HEADER_INVALID", "Header names must be valid HTTP tokens.");
@@ -349,6 +351,8 @@ export function compileRequest({
 		if (headerNames.has("authorization")) throw new AppError(400, "AUTH_CONFLICT", 'The header "Authorization" is defined more than once.');
 		const username = interpolate(resolvedAuth.usernameTemplate, map, "auth.usernameTemplate", trace, missing);
 		const password = interpolate(resolvedAuth.passwordTemplate, map, "auth.passwordTemplate", trace, missing);
+		// The name goes into the header as text. The password is only hashed.
+		if (HEADER_CONTROL.test(username)) throw new AppError(400, "AUTH_INVALID", "The Digest username cannot contain line breaks or control characters.");
 		digest = { username, password };
 		redaction.headerNames.add("authorization");
 		redaction.values.push(password);

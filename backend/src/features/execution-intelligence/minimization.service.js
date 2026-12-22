@@ -90,7 +90,8 @@ export function createMinimizationService({
 			);
 	}
 
-	async function start(profileId, input) {
+	// The probes use the globals, files and shared environments of this workspace.
+	async function start(profileId, input, { workspaceId = null } = {}) {
 		const record = await sourceRecord(profileId, input.sourceExecutionId);
 		enforceSafety(record, input);
 		const jobId = randomUUID();
@@ -144,7 +145,7 @@ export function createMinimizationService({
 							: {}),
 					},
 				},
-				{ rateLimit: false, visible: false },
+				{ rateLimit: false, visible: false, workspaceId },
 			);
 		};
 

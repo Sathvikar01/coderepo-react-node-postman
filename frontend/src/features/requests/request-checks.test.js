@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { KEY_NAME_MESSAGE, REFERENCE_MESSAGE, authProblems, seedOverride, sendProblems, timeoutBlur, timeoutEdit } from "./request-checks.js";
+import { KEY_NAME_MESSAGE, REFERENCE_MESSAGE, authProblems, grantPatch, seedOverride, sendProblems, timeoutBlur, timeoutEdit } from "./request-checks.js";
 
 const bounds = { min: 100, max: 30000 };
 
@@ -54,6 +54,13 @@ describe("auth problems", () => {
 
 	test("digest credentials follow the same rule as basic", () => {
 		expect(Object.keys(authProblems({ mode: "digest", usernameTemplate: "alex", passwordTemplate: "{{pw}}" }, { saved: true }))).toEqual(["usernameTemplate"]);
+	});
+
+	test("another OAuth grant does not keep a hidden password", () => {
+		const auth = { mode: "oauth2", grant: "password", passwordTemplate: "typed" };
+		expect(grantPatch(auth, "client_credentials")).toEqual({ grant: "client_credentials", passwordTemplate: "" });
+		expect(grantPatch({ ...auth, passwordTemplate: "{{password}}" }, "authorization_code")).toEqual({ grant: "authorization_code" });
+		expect(grantPatch({ ...auth, grant: "authorization_code" }, "password")).toEqual({ grant: "password" });
 	});
 
 	test("OAuth 2.0 names the fields that the chosen grant needs", () => {

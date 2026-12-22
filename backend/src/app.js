@@ -47,13 +47,16 @@ export function createApp() {
 	app.disable("x-powered-by");
 	const origins = allowedOrigins();
 	app.use(
-		cors({
-			credentials: false,
-			origin(origin, callback) {
-				if (!origin || origins.includes(origin)) return callback(null, true);
-				return callback(null, false);
-			},
-		}),
+		cors((request, done) =>
+			done(null, {
+				// Only the start of an OAuth sign-in sets a cookie. Nothing else uses one.
+				credentials: request.path === "/api/v1/oauth2/authorize",
+				origin(origin, callback) {
+					if (!origin || origins.includes(origin)) return callback(null, true);
+					return callback(null, false);
+				},
+			}),
+		),
 	);
 	app.use((request, response, next) => {
 		response.set("Vary", "Origin");

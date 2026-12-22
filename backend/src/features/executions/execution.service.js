@@ -93,7 +93,12 @@ function raceBudget(promise, { deadlineAt, signal }) {
 		return null;
 	};
 	const immediate = start();
-	if (immediate) return Promise.resolve(immediate);
+	if (immediate) {
+		// Nobody waits for this work now. A later failure must not become an
+		// unhandled rejection, because that would stop the server.
+		promise.catch(() => {});
+		return Promise.resolve(immediate);
+	}
 	return new Promise((resolve) => {
 		let done = false;
 		const cleanup = () => {
@@ -496,10 +501,7 @@ export function createExecutionService({
 				compileRequest(compileInput);
 				const owner = { profileId, workspaceId: internal.workspaceId ?? null };
 				const token = await raceBudget(
-					oauth.accessToken(owner, resolveAuthTemplates({ auth, ...compileInput }), {
-						signal: controller.signal,
-						timeoutMs: Math.max(1, deadlineAt - Date.now()),
-					}),
+					oauth.accessToken(owner, resolveAuthTemplates({ auth, ...compileInput })),
 					{ deadlineAt, signal: controller.signal },
 				);
 				if (token.state === "timeout")
@@ -590,7 +592,8 @@ export function createExecutionService({
 					body: compiled.body,
 				});
 				compiled.headers = [...compiled.headers, { name: "Authorization", value: authorization }];
-				compiled.redaction.values.push(authorization);
+				// The hash alone is enough to guess the password offline, so an echoed copy is hidden too.
+				compiled.redaction.values.push(authorization, authorization.match(/response="([0-9a-f]+)"/)[1]);
 				result = await dispatch(compiled.headers);
 			} else {
 				compiled.warnings.push({

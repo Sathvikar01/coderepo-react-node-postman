@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { AppError } from "../../shared/errors/app-error.js";
 import { performRequest } from "../executions/http-transport.js";
 import { captureBody } from "../executions/response-capture.js";
@@ -7,9 +7,9 @@ import { localRuntimeService } from "../local-runtime/local-runtime.service.js";
 
 // Access tokens stay in the memory of this process. They are never stored, logged
 // or sent to the browser, which only learns that a token exists and when it ends.
-const TOKEN_LIMIT = 500;
-const PENDING_LIMIT = 200;
-const PENDING_MS = 10 * 60 * 1000;
+const TOKEN_ENTRIES = { all: 500, profile: 50 };
+const PENDING_ENTRIES = { all: 200, profile: 10 };
+export const PENDING_MS = 10 * 60 * 1000;
 const RENEW_BEFORE_MS = 30 * 1000;
 const DEFAULT_LIFETIME_MS = 60 * 60 * 1000;
 const TOKEN_TIMEOUT_MS = 15000;
@@ -17,6 +17,8 @@ const TOKEN_LIMITS = { captureBytes: 64 * 1024, decodedBytes: 64 * 1024, respons
 // A bearer token goes into a header, so only the characters of RFC 6750 are accepted.
 const TOKEN_TEXT = /^[A-Za-z0-9\-._~+/]+=*$/;
 const ERROR_TEXT = /[^\x20-\x7e]/g;
+// Answers that say the refresh token itself is no longer accepted.
+const REFUSED = new Set([400, 401, 403]);
 
 const sha256 = (value) => createHash("sha256").update(value).digest();
 const requireField = (value, code, message) => {
@@ -40,10 +42,13 @@ function cacheKey({ profileId, workspaceId }, auth) {
 	).toString("base64url");
 }
 
-function remember(map, key, value, limit) {
+// Keeps the newest entries. One profile cannot push out the entries of the others.
+function remember(map, key, value, profileId, limits) {
 	map.delete(key);
-	if (map.size >= limit) map.delete(map.keys().next().value);
-	map.set(key, value);
+	const own = [...map.keys()].filter((other) => map.get(other).profileId === String(profileId));
+	if (own.length >= limits.profile) map.delete(own[0]);
+	if (map.size >= limits.all) map.delete(map.keys().next().value);
+	map.set(key, { ...value, profileId: String(profileId) });
 }
 
 export function createOAuth2Service({ transport = performRequest, policy = null, localRuntime = localRuntimeService, now = Date.now } = {}) {
@@ -53,7 +58,8 @@ export function createOAuth2Service({ transport = performRequest, policy = null,
 	// Two sends at the same time share one token request.
 	const inFlight = new Map();
 
-	async function requestToken(owner, auth, parameters, { signal, timeoutMs = TOKEN_TIMEOUT_MS } = {}) {
+	async function requestToken(owner, auth, parameters) {
+		const timeoutMs = TOKEN_TIMEOUT_MS;
 		requireField(auth.tokenUrlTemplate, "OAUTH_CONFIG_INVALID", "Set the OAuth token URL.");
 		requireField(auth.clientIdTemplate, "OAUTH_CONFIG_INVALID", "Set the OAuth client ID.");
 		const secrets = [auth.clientSecretTemplate, auth.passwordTemplate, parameters.code, parameters.refresh_token, parameters.code_verifier].filter(Boolean);
@@ -77,7 +83,7 @@ export function createOAuth2Service({ transport = performRequest, policy = null,
 			authoredUrl: auth.tokenUrlTemplate,
 			localRuntime: await localRuntime.forExecution(owner.profileId),
 		});
-		const result = await transport({ target, method: "POST", headers, body: Buffer.from(form.toString()), timeoutMs, signal, limits: TOKEN_LIMITS });
+		const result = await transport({ target, method: "POST", headers, body: Buffer.from(form.toString()), timeoutMs, limits: TOKEN_LIMITS });
 		if (!result.ok)
 			throw new AppError(502, result.error.kind === "timeout" ? "TIMEOUT" : "OAUTH_TOKEN_FAILED", `The OAuth token request failed. ${result.error.message}`);
 		const capture = await captureBody({
@@ -86,7 +92,6 @@ export function createOAuth2Service({ transport = performRequest, policy = null,
 			limits: TOKEN_LIMITS,
 			method: "POST",
 			status: result.state.status,
-			signal,
 			deadlineAt: now() + timeoutMs,
 		});
 		let payload = null;
@@ -119,12 +124,15 @@ export function createOAuth2Service({ transport = performRequest, policy = null,
 		};
 	}
 
-	async function obtain(owner, auth, key, options) {
+	async function obtain(owner, auth, key) {
 		const current = tokens.get(key);
 		let token;
 		if (current?.refreshToken) {
-			token = await requestToken(owner, auth, { grant_type: "refresh_token", refresh_token: current.refreshToken }, options).catch((error) => {
+			token = await requestToken(owner, auth, { grant_type: "refresh_token", refresh_token: current.refreshToken }).catch((error) => {
 				if (auth.grant === "authorization_code") {
+					// Only an answer of the provider ends the session. After a network
+					// problem the refresh token still works, so it is kept.
+					if (!REFUSED.has(error.details?.status)) throw error;
 					tokens.delete(key);
 					throw new AppError(401, "OAUTH_SIGN_IN_REQUIRED", "The OAuth session ended. Open the Auth tab and sign in again.", { reason: error.message });
 				}
@@ -142,10 +150,9 @@ export function createOAuth2Service({ transport = performRequest, policy = null,
 				auth.grant === "password"
 					? { grant_type: "password", username: auth.usernameTemplate, password: auth.passwordTemplate }
 					: { grant_type: "client_credentials" },
-				options,
 			);
 		}
-		remember(tokens, key, token, TOKEN_LIMIT);
+		remember(tokens, key, token, owner.profileId, TOKEN_ENTRIES);
 		return token;
 	}
 
@@ -153,17 +160,23 @@ export function createOAuth2Service({ transport = performRequest, policy = null,
 		token ? { state: token.expiresAt > now() ? "valid" : token.refreshToken ? "renewable" : "expired", expiresAt: new Date(token.expiresAt).toISOString(), scope: token.scope } : { state: "none" };
 
 	return {
-		/** A usable access token. `auth` holds resolved values. Server-side use only. */
+		/**
+		 * A usable access token. `auth` holds resolved values. Server-side use only.
+		 * Callers can share one token request, so no caller can cancel it.
+		 */
 		async accessToken(owner, auth, options = {}) {
 			const key = cacheKey(owner, auth);
 			const current = tokens.get(key);
 			if (!options.renew && current && current.expiresAt - RENEW_BEFORE_MS > now()) return current.accessToken;
-			if (!inFlight.has(key)) inFlight.set(key, obtain(owner, auth, key, options).finally(() => inFlight.delete(key)));
+			if (!inFlight.has(key)) inFlight.set(key, obtain(owner, auth, key).finally(() => inFlight.delete(key)));
 			return (await inFlight.get(key)).accessToken;
 		},
 		status: (owner, auth) => describe(tokens.get(cacheKey(owner, auth))),
 		clear: (owner, auth) => tokens.delete(cacheKey(owner, auth)),
-		/** Starts a sign-in with PKCE. The returned address is opened in the user's browser. */
+		/**
+		 * Starts a sign-in with PKCE. The returned address is opened in the user's browser.
+		 * `browserKey` goes into a cookie of that browser, never into the address.
+		 */
 		authorize(owner, auth, redirectUri) {
 			requireField(auth.clientIdTemplate, "OAUTH_CONFIG_INVALID", "Set the OAuth client ID.");
 			requireField(auth.tokenUrlTemplate, "OAUTH_CONFIG_INVALID", "Set the OAuth token URL.");
@@ -177,8 +190,9 @@ export function createOAuth2Service({ transport = performRequest, policy = null,
 				throw new AppError(400, "OAUTH_CONFIG_INVALID", "The OAuth sign-in URL must start with http:// or https:// and hold no credentials.");
 			const state = randomBytes(32).toString("base64url");
 			const verifier = randomBytes(48).toString("base64url");
+			const browserKey = randomBytes(32).toString("base64url");
 			for (const [key, entry] of pending) if (entry.expiresAt <= now()) pending.delete(key);
-			remember(pending, state, { owner, auth, redirectUri, verifier, expiresAt: now() + PENDING_MS }, PENDING_LIMIT);
+			remember(pending, state, { owner, auth, redirectUri, verifier, browserKey: sha256(browserKey), expiresAt: now() + PENDING_MS }, owner.profileId, PENDING_ENTRIES);
 			url.searchParams.set("response_type", "code");
 			url.searchParams.set("client_id", auth.clientIdTemplate);
 			url.searchParams.set("redirect_uri", redirectUri);
@@ -186,13 +200,17 @@ export function createOAuth2Service({ transport = performRequest, policy = null,
 			url.searchParams.set("state", state);
 			url.searchParams.set("code_challenge", sha256(verifier).toString("base64url"));
 			url.searchParams.set("code_challenge_method", "S256");
-			return { authorizationUrl: url.toString(), redirectUri };
+			return { authorizationUrl: url.toString(), redirectUri, state, browserKey };
 		},
-		/** Ends a sign-in. The state value works once and only for the person who started it. */
-		async complete({ state, code, error }) {
+		/** Ends a sign-in. The state value works once and only in the browser that started it. */
+		async complete({ state, code, error, browserKey }) {
 			const entry = pending.get(String(state ?? ""));
 			pending.delete(String(state ?? ""));
 			if (!entry || entry.expiresAt <= now()) throw new AppError(400, "OAUTH_STATE_INVALID", "This sign-in link is not valid or has expired. Start the sign-in again.");
+			// Without this check, a link from another person could put the account of the
+			// reader into the Tracer profile of that other person.
+			if (!timingSafeEqual(entry.browserKey, sha256(String(browserKey ?? ""))))
+				throw new AppError(400, "OAUTH_BROWSER_MISMATCH", "This sign-in was started in another browser. Start the sign-in again in Tracer and finish it in the same browser.");
 			if (error) throw new AppError(400, "OAUTH_SIGN_IN_FAILED", `The provider did not allow the sign-in (${String(error).replace(ERROR_TEXT, " ").slice(0, 100)}).`);
 			if (!code) throw new AppError(400, "OAUTH_SIGN_IN_FAILED", "The provider did not return a sign-in code.");
 			const token = await requestToken(entry.owner, entry.auth, {
@@ -201,7 +219,7 @@ export function createOAuth2Service({ transport = performRequest, policy = null,
 				redirect_uri: entry.redirectUri,
 				code_verifier: entry.verifier,
 			});
-			remember(tokens, cacheKey(entry.owner, entry.auth), token, TOKEN_LIMIT);
+			remember(tokens, cacheKey(entry.owner, entry.auth), token, entry.owner.profileId, TOKEN_ENTRIES);
 			return describe(token);
 		},
 	};

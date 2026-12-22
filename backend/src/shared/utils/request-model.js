@@ -18,7 +18,7 @@ export const AUTH_MODES = ["inherit", "none", "bearer", "basic", "apiKey", "dige
 export const OAUTH2_GRANTS = ["client_credentials", "password", "authorization_code"];
 
 // Fields that hold a credential. A saved request must fill them with a variable
-// reference. OAuth fields count only for the grant that sends them.
+// reference. An empty OAuth field counts only for the grant that needs it.
 export function credentialFields(auth) {
 	switch (auth?.mode) {
 		case "bearer":
@@ -32,7 +32,8 @@ export function credentialFields(auth) {
 			return [
 				// A public client has no secret, so an empty one is allowed.
 				...(auth.clientSecretTemplate || auth.grant === "client_credentials" ? ["clientSecretTemplate"] : []),
-				...(auth.grant === "password" ? ["passwordTemplate"] : []),
+				// A password left behind by another grant is still stored, so it counts too.
+				...(auth.passwordTemplate || auth.grant === "password" ? ["passwordTemplate"] : []),
 			];
 		default:
 			return [];
@@ -101,10 +102,11 @@ export function bodyTemplates(body) {
 	}
 }
 
-// The uploaded files a body refers to.
-export function bodyFiles(body) {
+// The uploaded files a body refers to. A send uses only the enabled rows.
+export function bodyFiles(body, { sent = false } = {}) {
 	if (body?.mode === "binary") return body.file ? [body.file] : [];
-	if (body?.mode === "formdata") return (body.rows ?? []).filter((row) => row?.type === "file" && row.file).map((row) => row.file);
+	if (body?.mode === "formdata")
+		return (body.rows ?? []).filter((row) => row?.type === "file" && row.file && (!sent || row.enabled)).map((row) => row.file);
 	return [];
 }
 

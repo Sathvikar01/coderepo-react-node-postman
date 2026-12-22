@@ -56,7 +56,7 @@ export function defaultAuth(mode) {
 	}
 }
 
-/** Saved fields that must be a `{{variable}}` reference. OAuth fields count only for the grant that sends them. */
+/** Saved fields that must be a `{{variable}}` reference. An empty OAuth field counts only for the grant that needs it. */
 export function credentialFields(auth) {
 	switch (auth?.mode) {
 		case "bearer":
@@ -69,7 +69,8 @@ export function credentialFields(auth) {
 		case "oauth2":
 			return [
 				...(auth.clientSecretTemplate || auth.grant === "client_credentials" ? ["clientSecretTemplate"] : []),
-				...(auth.grant === "password" ? ["passwordTemplate"] : []),
+				// A password left behind by another grant is still stored, so it counts too.
+				...(auth.passwordTemplate || auth.grant === "password" ? ["passwordTemplate"] : []),
 			];
 		default:
 			return [];

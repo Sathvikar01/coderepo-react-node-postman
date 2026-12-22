@@ -105,7 +105,7 @@ function convertBody(body, headers, where, context) {
 			return { mode: "text", text, contentType: declared.slice(0, 200) || TEXT_TYPES[language] || "text/plain" };
 		}
 		case "urlencoded":
-			return { mode: "urlencoded", rows: context.rows(Array.isArray(body.urlencoded) ? body.urlencoded : [], where) };
+			return { mode: "urlencoded", rows: context.rows(Array.isArray(body.urlencoded) ? body.urlencoded : [], where, { secretNames: true }) };
 		case "formdata": {
 			const files = new Set();
 			const rows = context.rows(
@@ -116,6 +116,7 @@ function convertBody(body, headers, where, context) {
 						return row.type === "file" ? { ...row, value: "" } : row;
 					}),
 				where,
+				{ secretNames: true },
 			);
 			if (files.size > 0) context.note("files", where);
 			return { mode: "formdata", rows: rows.map((row) => (files.has(row.key) ? { ...row, type: "file", file: null } : { ...row, type: "text" })) };
