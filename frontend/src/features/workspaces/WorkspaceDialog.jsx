@@ -44,7 +44,7 @@ function CreateWorkspaceDialog({ busy, error, onCancel, onCreate }) {
 						<p className="muted">A workspace holds shared collections and environments. Invite other Tracer users by email.</p>
 						<Field label="Workspace name">
 							<TextInput
-								autoFocus
+								data-autofocus
 								maxLength={80}
 								placeholder="API platform team"
 								required

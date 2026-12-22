@@ -1,6 +1,11 @@
 import { Environment } from "./environment.model.js";
 
-const SUMMARY = "_id workspaceId ownerProfileId createdByProfileId updatedByProfileId name revision createdAt updatedAt";
+const SUMMARY = {
+	...Object.fromEntries(
+		["workspaceId", "ownerProfileId", "createdByProfileId", "updatedByProfileId", "name", "revision", "createdAt", "updatedAt"].map((field) => [field, 1]),
+	),
+	variableCount: { $size: { $ifNull: ["$variables", []] } },
+};
 
 export const environmentRepository = {
 	list: (ownerProfileId) => Environment.find({ ownerProfileId }).select(SUMMARY).sort({ name: 1 }).lean(),

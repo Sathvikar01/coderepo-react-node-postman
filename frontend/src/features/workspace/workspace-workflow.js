@@ -19,7 +19,14 @@ export function tabKeyIntent(key) {
 
 // Global Ctrl/Cmd+Enter (send) and Ctrl/Cmd+S (save) act on the active request
 // tab, so they must stay inert while any modal dialog covers the workbench.
+// Alt+N and Alt+W open and close tabs, because the browser keeps Ctrl/Cmd+T, N and W.
+// `code` is the physical key: macOS turns Option+N into another character.
 export function workspaceShortcutIntent(event, { dialogOpen = false } = {}) {
+	if (event?.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !dialogOpen) {
+		if (event.code === "KeyN") return "new-tab";
+		if (event.code === "KeyW") return "close-tab";
+		return null;
+	}
 	if (!(event?.metaKey || event?.ctrlKey) || dialogOpen) return null;
 	if (event.key === "Enter") return "send";
 	if (typeof event.key === "string" && event.key.toLowerCase() === "s") return "save";

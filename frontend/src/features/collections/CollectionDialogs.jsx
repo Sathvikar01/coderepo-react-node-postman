@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import {
 	Button,
@@ -13,6 +13,9 @@ import {
 	Select,
 	TextInput,
 } from "../../shared/ui/index.js";
+import { AuthFields } from "../requests/AuthFields.jsx";
+import { authOptions, defaultAuth } from "../requests/request-model.js";
+import { useVariables, VariableProvider } from "../variables/VariableInput.jsx";
 
 function FormError({ error }) {
 	if (!error) return null;
@@ -27,17 +30,20 @@ const guard = (busy, onCancel) => () => {
 	if (!busy) onCancel();
 };
 
-export function SaveRequestDialog({ busy = false, collections, error = "", onCancel, onSave, request }) {
+const NEW = "\u0000new";
+
+export function SaveRequestDialog({ busy = false, collections, defaultCollectionId = null, error = "", onCancel, onSave, request }) {
 	const formId = `save-request-${useId().replaceAll(":", "")}`;
-	const [collectionId, setCollectionId] = useState(collections[0]?._id ?? "");
-	const [folderId, setFolderId] = useState(request?.folderId ?? "");
+	const start = collections.find((item) => item._id === defaultCollectionId) ?? collections[0] ?? null;
+	const [collectionId, setCollectionId] = useState(start?._id ?? NEW);
+	const [folderId, setFolderId] = useState(start?.folders?.some((folder) => folder.id === request?.folderId) ? request.folderId : "");
 	const [name, setName] = useState(request?.name ?? "");
-	const collection = collections.find((item) => String(item._id) === String(collectionId));
-	const folders = collection?.folders ?? [];
-	useEffect(() => {
-		if (folderId && !folders.some((folder) => folder.id === folderId)) setFolderId("");
-	}, [collectionId, folderId, folders]);
-	const ready = Boolean(collectionId && name.trim());
+	const [collectionName, setCollectionName] = useState("");
+	const [folderName, setFolderName] = useState("");
+	const folders = collections.find((item) => item._id === collectionId)?.folders ?? [];
+	const newCollection = collectionId === NEW;
+	const newFolder = folderId === NEW;
+	const ready = Boolean(name.trim() && (!newCollection || collectionName.trim()) && (!newFolder || folderName.trim()));
 
 	return (
 		<Dialog size="sm" onClose={guard(busy, onCancel)}>
@@ -48,35 +54,50 @@ export function SaveRequestDialog({ busy = false, collections, error = "", onCan
 					id={formId}
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (!busy && ready) onSave({ collectionId, folderId: folderId || null, name: name.trim() });
+						if (busy || !ready) return;
+						onSave({
+							name: name.trim(),
+							...(newCollection ? { collectionName: collectionName.trim() } : { collectionId }),
+							...(newFolder ? { folderName: folderName.trim() } : { folderId: folderId || null }),
+						});
 					}}
 				>
 					<Field label="Request name">
-						<TextInput autoFocus maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+						<TextInput data-autofocus maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
 					</Field>
-					{collections.length === 0 ? (
-						<Notice tone="info">No collections yet. Create a collection in the navigator, then save this request.</Notice>
-					) : (
+					{collections.length > 0 && (
 						<Field label="Collection">
 							<Select
-								options={collections.map((item) => ({ value: item._id, label: item.name }))}
+								options={[...collections.map((item) => ({ value: item._id, label: item.name })), { value: NEW, label: "New collection…" }]}
 								value={collectionId}
-								onChange={(event) => setCollectionId(event.target.value)}
+								onChange={(event) => {
+									setCollectionId(event.target.value);
+									setFolderId((current) => (current === NEW ? current : ""));
+								}}
 							/>
 						</Field>
 					)}
-					{folders.length > 0 && (
-						<Field label="Folder">
-							<Select
-								options={[{ value: "", label: "Collection root" }, ...folders.map((folder) => ({ value: folder.id, label: folder.name }))]}
-								value={folderId}
-								onChange={(event) => setFolderId(event.target.value)}
-							/>
+					{newCollection && (
+						<Field label="New collection name">
+							<TextInput maxLength={80} placeholder="Orders API" value={collectionName} onChange={(event) => setCollectionName(event.target.value)} />
 						</Field>
 					)}
-					<p className="coldlg__hint">
-						If someone changes the collection before you save, Tracer keeps your draft and lets you reload or save a copy.
-					</p>
+					<Field label="Folder">
+						<Select
+							options={[
+								{ value: "", label: "No folder" },
+								...folders.map((folder) => ({ value: folder.id, label: folder.name })),
+								{ value: NEW, label: "New folder…" },
+							]}
+							value={folderId}
+							onChange={(event) => setFolderId(event.target.value)}
+						/>
+					</Field>
+					{newFolder && (
+						<Field label="New folder name">
+							<TextInput maxLength={80} placeholder="Refunds" value={folderName} onChange={(event) => setFolderName(event.target.value)} />
+						</Field>
+					)}
 					<FormError error={error} />
 				</form>
 			</DialogBody>
@@ -109,7 +130,7 @@ export function NewCollectionDialog({ busy = false, error = "", onCancel, onSubm
 					}}
 				>
 					<Field label="Name">
-						<TextInput autoFocus maxLength={80} placeholder="Orders API" value={name} onChange={(event) => setName(event.target.value)} />
+						<TextInput data-autofocus maxLength={80} placeholder="Orders API" value={name} onChange={(event) => setName(event.target.value)} />
 					</Field>
 					<Field hint="Shown at the top of the generated docs." label="Description" optional>
 						<TextInput maxLength={1000} value={description} onChange={(event) => setDescription(event.target.value)} />
@@ -145,7 +166,7 @@ export function RenameDialog({ busy = false, error = "", initialValue = "", labe
 					}}
 				>
 					<Field label={label}>
-						<TextInput autoFocus maxLength={80} value={value} onChange={(event) => setValue(event.target.value)} />
+						<TextInput data-autofocus maxLength={80} value={value} onChange={(event) => setValue(event.target.value)} />
 					</Field>
 					<FormError error={error} />
 				</form>
@@ -166,7 +187,7 @@ const blankCollectionVariable = () => ({ id: crypto.randomUUID(), key: "", kind:
 
 const KIND_OPTIONS = [
 	{ value: "plain", label: "Value" },
-	{ value: "secretRef", label: "Secret reference" },
+	{ value: "secretRef", label: "Secret" },
 ];
 
 function CollectionVariablesEditor({ rows, onChange }) {
@@ -236,79 +257,15 @@ function CollectionVariablesEditor({ rows, onChange }) {
 	);
 }
 
-const AUTH_OPTIONS = [
-	{ value: "none", label: "No auth" },
-	{ value: "bearer", label: "Bearer token" },
-	{ value: "basic", label: "Basic auth" },
-	{ value: "apiKey", label: "API key" },
-];
+const AUTH_OPTIONS = authOptions({ inherit: false });
 
 function CollectionAuthEditor({ auth, onChange }) {
-	const setMode = (mode) =>
-		onChange(
-			mode === "bearer"
-				? { mode, tokenTemplate: "" }
-				: mode === "basic"
-					? { mode, usernameTemplate: "", passwordTemplate: "" }
-					: mode === "apiKey"
-						? { mode, key: "", valueTemplate: "", in: "header" }
-						: { mode: "none" },
-		);
 	return (
 		<div className="stack">
-			<Field hint="Credential values must be variable references. Collection auth cannot inherit." label="Collection authentication">
-				<Select options={AUTH_OPTIONS} value={auth.mode} onChange={(event) => setMode(event.target.value)} />
+			<Field hint="A credential must be a reference to a variable, such as {{token}}." label="Type">
+				<Select options={AUTH_OPTIONS} value={auth.mode} onChange={(event) => onChange(defaultAuth(event.target.value))} />
 			</Field>
-			{auth.mode === "bearer" && (
-				<Field label="Token">
-					<TextInput code placeholder="{{token}}" value={auth.tokenTemplate ?? ""} onChange={(event) => onChange({ ...auth, tokenTemplate: event.target.value })} />
-				</Field>
-			)}
-			{auth.mode === "basic" && (
-				<div className="coldlg__pair">
-					<Field label="Username">
-						<TextInput
-							code
-							placeholder="{{username}}"
-							value={auth.usernameTemplate ?? ""}
-							onChange={(event) => onChange({ ...auth, usernameTemplate: event.target.value })}
-						/>
-					</Field>
-					<Field label="Password">
-						<TextInput
-							code
-							placeholder="{{password}}"
-							value={auth.passwordTemplate ?? ""}
-							onChange={(event) => onChange({ ...auth, passwordTemplate: event.target.value })}
-						/>
-					</Field>
-				</div>
-			)}
-			{auth.mode === "apiKey" && (
-				<div className="coldlg__pair">
-					<Field label="Key name">
-						<TextInput code placeholder="X-API-Key" value={auth.key ?? ""} onChange={(event) => onChange({ ...auth, key: event.target.value })} />
-					</Field>
-					<Field label="Value">
-						<TextInput
-							code
-							placeholder="{{api_key}}"
-							value={auth.valueTemplate ?? ""}
-							onChange={(event) => onChange({ ...auth, valueTemplate: event.target.value })}
-						/>
-					</Field>
-					<Field label="Send in">
-						<Select
-							options={[
-								{ value: "header", label: "Header" },
-								{ value: "query", label: "Query" },
-							]}
-							value={auth.in ?? "header"}
-							onChange={(event) => onChange({ ...auth, in: event.target.value })}
-						/>
-					</Field>
-				</div>
-			)}
+			<AuthFields auth={auth} onChange={onChange} />
 		</div>
 	);
 }
@@ -316,6 +273,9 @@ function CollectionAuthEditor({ auth, onChange }) {
 export function CollectionSettingsDialog({ busy = false, collection, error = "", onCancel, onSave }) {
 	const [variables, setVariables] = useState(() => structuredClone(collection.variables ?? []));
 	const [auth, setAuth] = useState(() => structuredClone(collection.auth ?? { mode: "none" }));
+	const { scopeFor } = useVariables();
+	// The hints use the variables as edited here, also for a collection that is not active.
+	const variableScope = useMemo(() => ({ scope: scopeFor({ ...collection, variables }), scopeFor, onManage: null }), [scopeFor, collection, variables]);
 	const save = () =>
 		onSave({
 			variables: variables.map((row) => ({
@@ -338,7 +298,9 @@ export function CollectionSettingsDialog({ busy = false, collection, error = "",
 					</section>
 					<section className="stack" style={{ "--gap": "var(--space-3)" }}>
 						<h3 className="section-title">Authentication</h3>
-						<CollectionAuthEditor auth={auth} onChange={setAuth} />
+						<VariableProvider value={variableScope}>
+							<CollectionAuthEditor auth={auth} onChange={setAuth} />
+						</VariableProvider>
 					</section>
 					<FormError error={error} />
 				</div>

@@ -14,26 +14,19 @@ import {
 	TextArea,
 } from "../../shared/ui/index.js";
 import { requestToolsApi } from "../request-tools/request-tools.api.js";
+import { AUTH_LABELS, describeBody } from "../requests/request-model.js";
 import { parseCurl } from "./curl-parser.js";
 
-const PLACEHOLDER = `curl -X POST http://127.0.0.1:8000/demo/v1/echo \\
+const PLACEHOLDER = `curl -X POST http://127.0.0.1:8000/demo/v1/examples/echo \\
   -H 'Content-Type: application/json' \\
   -d '{"name":"Ada"}'`;
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
-const byteLength = (text) => new TextEncoder().encode(text ?? "").length;
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-function bodySummary(body) {
-	if (body.mode === "json") return `JSON, ${plural(byteLength(body.text), "byte")}`;
-	if (body.mode === "text") return `${body.contentType}, ${plural(byteLength(body.text), "byte")}`;
-	if (body.mode === "urlencoded") return `Form URL encoded, ${plural(body.rows?.length ?? 0, "field")}`;
-	return "None";
-}
-
 function bodyText(body) {
-	if (body.mode === "urlencoded") return (body.rows ?? []).map((row) => `${row.key}=${row.value}`).join("\n");
-	return body.text ?? "";
+	if (body.rows) return body.rows.map((row) => `${row.key}=${row.type === "file" ? "(choose a file)" : row.value}`).join("\n");
+	return body.text ?? body.query ?? "";
 }
 
 function IssueList({ issues }) {
@@ -59,9 +52,9 @@ function Preview({ parsed }) {
 				<dt>Headers</dt>
 				<dd className="num">{request.headers.length}</dd>
 				<dt>Body</dt>
-				<dd>{bodySummary(request.body)}</dd>
+				<dd>{describeBody(request.body)}</dd>
 				<dt>Auth</dt>
-				<dd>{parsed.authOverride ? "Basic, send-only credentials" : "None"}</dd>
+				<dd>{parsed.authOverride ? `${AUTH_LABELS[parsed.authOverride.mode]}, send-only credentials` : "None"}</dd>
 				<dt>Timeout</dt>
 				<dd className="num">{request.settings.timeoutMs} ms</dd>
 			</dl>
@@ -90,7 +83,7 @@ function Preview({ parsed }) {
 					</table>
 				</div>
 			)}
-			{request.body.mode !== "none" && (
+			{bodyText(request.body) && (
 				<CodeBlock label="Body" maxHeight="200px">
 					{bodyText(request.body)}
 				</CodeBlock>
@@ -99,8 +92,8 @@ function Preview({ parsed }) {
 	);
 }
 
-export function ImportCurlDialog({ onCancel, onImport }) {
-	const [text, setText] = useState("");
+export function ImportCurlDialog({ initialText = "", onCancel, onImport }) {
+	const [text, setText] = useState(initialText);
 	const [busy, setBusy] = useState(false);
 	const [serverError, setServerError] = useState("");
 	const parsed = useMemo(() => (text.trim() ? parseCurl(text) : null), [text]);
@@ -145,7 +138,6 @@ export function ImportCurlDialog({ onCancel, onImport }) {
 					<div className="imp__layout">
 						<Field label="cURL command">
 							<TextArea
-								autoFocus
 								data-autofocus
 								className="imp__input"
 								code

@@ -97,12 +97,6 @@
 	font-size: var(--text-sm);
 }
 
-.coldlg__pair {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-	gap: var(--space-3);
-}
-
 .coldlg__vars {
 	display: grid;
 	gap: var(--space-2);

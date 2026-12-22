@@ -3,6 +3,9 @@
 @import "./base.css";
 @import "./ui.css";
 @import "./shell.css";
+@import "../features/variables/variables.css";
+@import "../features/files/files.css";
+@import "../features/oauth/oauth.css";
 @import "../features/requests/requests.css";
 @import "../features/scripts/scripts.css";
 @import "../features/export/export.css";

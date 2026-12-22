@@ -42,7 +42,7 @@ export function WorkspaceDialogs({ actions, collectionAuth = null, collections, 
 	}
 
 	if (dialog.kind === "import-curl") {
-		return <ImportCurlDialog onCancel={onClose} onImport={actions.importCurl} />;
+		return <ImportCurlDialog initialText={dialog.text} onCancel={onClose} onImport={actions.importCurl} />;
 	}
 
 	if (dialog.kind === "save-request") {
@@ -51,6 +51,7 @@ export function WorkspaceDialogs({ actions, collectionAuth = null, collections, 
 			<SaveRequestDialog
 				busy={busy}
 				collections={collections}
+				defaultCollectionId={dialog.collectionId ?? activeTab?.collectionId ?? null}
 				error={dialogError}
 				onCancel={onClose}
 				onSave={(payload) =>
@@ -92,6 +93,21 @@ export function WorkspaceDialogs({ actions, collectionAuth = null, collections, 
 					This deletes the collection and its {plural(count, "saved request")}. History entries stay, because each one keeps its own
 					snapshot.
 				</p>
+			</ConfirmDialog>
+		);
+	}
+
+	if (dialog.kind === "delete-example") {
+		return (
+			<ConfirmDialog
+				confirmLabel="Delete example"
+				error={dialogError || null}
+				pending={busy}
+				title={`Delete “${dialog.example.name}”?`}
+				onCancel={onClose}
+				onConfirm={() => actions.deleteExample(dialog.example)}
+			>
+				<p>The mock server no longer answers with this example, and the docs no longer show it.</p>
 			</ConfirmDialog>
 		);
 	}

@@ -44,11 +44,32 @@ describe("auth problems", () => {
 
 	test("sendProblems counts saved and override problems", () => {
 		const result = sendProblems({
-			auth: { mode: "inherit" },
+			request: { auth: { mode: "inherit" } },
 			authOverride: { mode: "apiKey", key: "", valueTemplate: "x", in: "query" },
 		});
 		expect(result.count).toBe(1);
-		expect(sendProblems({ auth: { mode: "none" }, authOverride: null }).count).toBe(0);
+		expect(result.section).toBe("auth");
+		expect(sendProblems({ request: { auth: { mode: "none" } }, authOverride: null }).count).toBe(0);
+	});
+
+	test("digest credentials follow the same rule as basic", () => {
+		expect(Object.keys(authProblems({ mode: "digest", usernameTemplate: "alex", passwordTemplate: "{{pw}}" }, { saved: true }))).toEqual(["usernameTemplate"]);
+	});
+
+	test("OAuth 2.0 names the fields that the chosen grant needs", () => {
+		const auth = { mode: "oauth2", grant: "authorization_code", tokenUrlTemplate: "", clientIdTemplate: "tracer", clientSecretTemplate: "" };
+		expect(Object.keys(authProblems(auth, { saved: true })).sort()).toEqual(["authorizationUrlTemplate", "tokenUrlTemplate"]);
+		const literal = { ...auth, authorizationUrlTemplate: "https://a.test", tokenUrlTemplate: "https://a.test", clientSecretTemplate: "abc" };
+		expect(authProblems(literal, { saved: true })).toEqual({ clientSecretTemplate: { message: REFERENCE_MESSAGE, empty: false } });
+	});
+});
+
+describe("path variables", () => {
+	test("an empty value stops the send and points to the Params section", () => {
+		const request = { auth: { mode: "none" }, pathVariables: [{ id: "a", key: "id", value: " ", enabled: true }, { id: "b", key: "item", value: "{{item}}", enabled: true }] };
+		const result = sendProblems({ request, authOverride: null });
+		expect(Object.keys(result.path)).toEqual(["a"]);
+		expect(result).toMatchObject({ count: 1, section: "params" });
 	});
 });
 

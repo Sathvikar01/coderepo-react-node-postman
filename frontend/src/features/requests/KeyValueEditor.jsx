@@ -1,8 +1,15 @@
 import { useEffect, useRef } from "react";
 import { ChevronUp, Plus, X } from "lucide-react";
-import { Button, IconButton } from "../../shared/ui/index.js";
+import { Button, IconButton, Select } from "../../shared/ui/index.js";
+import { FilePicker } from "../files/FilePicker.jsx";
+import { VariableInput } from "../variables/VariableInput.jsx";
 
 const REORDER_KEYS = "Alt+ArrowUp Alt+ArrowDown";
+
+const ROW_TYPES = [
+	{ value: "text", label: "Text" },
+	{ value: "file", label: "File" },
+];
 
 const newRow = (patch = {}) => ({ id: crypto.randomUUID(), key: "", value: "", enabled: true, ...patch });
 
@@ -24,8 +31,18 @@ function parseBulk(text) {
  * Keyboard: Enter in a value adds a row below, Alt+Arrow keys reorder, pasting
  * several "Key: value" lines into a key cell adds one row per line.
  * Pointer and touch: each row has a "Move row up" button (same action as Alt+ArrowUp).
+ * `files` lets each row hold a file in place of a text value.
  */
-export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "Key", valuePlaceholder = "Value" }) {
+export function KeyValueEditor({
+	files = false,
+	heading = null,
+	label,
+	missingFiles = [],
+	onChange,
+	rows = [],
+	keyPlaceholder = "Key",
+	valuePlaceholder = "Value",
+}) {
 	const rootReference = useRef(null);
 	const focusTarget = useRef(null);
 
@@ -45,7 +62,7 @@ export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "K
 	};
 	const insertAfter = (index, created = [newRow()]) => {
 		const next = [...rows];
-		next.splice(index + 1, 0, ...created);
+		next.splice(index + 1, 0, ...(files ? created.map((row) => ({ type: "text", ...row })) : created));
 		focusTarget.current = { id: created.at(-1).id, field: created.length > 1 ? "value" : "key" };
 		onChange(next);
 	};
@@ -69,7 +86,8 @@ export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "K
 	};
 
 	return (
-		<div aria-label={label} className="kv" data-testid="kv-editor" ref={rootReference} role="group">
+		<div aria-label={label} className={files ? "kv kv--typed" : "kv"} data-testid="kv-editor" ref={rootReference} role="group">
+			{heading && <h3 className="kv__heading">{heading}</h3>}
 			{rows.length === 0 ? (
 				<p className="kv__empty" data-testid="kv-empty">
 					No {label.toLowerCase()} yet.
@@ -79,6 +97,7 @@ export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "K
 					<div aria-hidden="true" className="kv__head">
 						<span />
 						<span>{keyPlaceholder}</span>
+						{files && <span>Type</span>}
 						<span>{valuePlaceholder}</span>
 						<span />
 					</div>
@@ -93,18 +112,17 @@ export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "K
 									type="checkbox"
 									onChange={(event) => update(row.id, { enabled: event.target.checked })}
 								/>
-								<input
+								<VariableInput
+									aria-keyshortcuts={REORDER_KEYS}
 									aria-label={`${keyPlaceholder} ${index + 1}`}
-									autoComplete="off"
-									className="input input--sm input--code kv__key"
+									className="kv__text"
 									data-field="key"
 									data-row={row.id}
 									placeholder={keyPlaceholder}
-									spellCheck={false}
-									type="text"
+									size="sm"
 									value={row.key}
+									wrapperClassName="kv__key"
 									onChange={(event) => update(row.id, { key: event.target.value })}
-									aria-keyshortcuts={REORDER_KEYS}
 									onKeyDown={rowKeys(index, "key")}
 									onPaste={(event) => {
 										if (row.key || row.value) return;
@@ -112,25 +130,45 @@ export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "K
 										if (!created) return;
 										event.preventDefault();
 										const next = rows.filter((item) => item.id !== row.id);
-										next.splice(index, 0, ...created);
+										next.splice(index, 0, ...(files ? created.map((item) => ({ type: "text", ...item })) : created));
 										focusTarget.current = { id: created.at(-1).id, field: "value" };
 										onChange(next);
 									}}
 								/>
-								<input
-									aria-label={`${valuePlaceholder} ${index + 1}`}
-									autoComplete="off"
-									className="input input--sm input--code kv__value"
-									data-field="value"
-									data-row={row.id}
-									placeholder={valuePlaceholder}
-									spellCheck={false}
-									type="text"
-									value={row.value}
-									onChange={(event) => update(row.id, { value: event.target.value })}
-									aria-keyshortcuts={REORDER_KEYS}
-									onKeyDown={rowKeys(index, "value")}
-								/>
+								{files && (
+									<Select
+										aria-label={`Type of ${name}`}
+										className="kv__type"
+										options={ROW_TYPES}
+										size="sm"
+										value={row.type ?? "text"}
+										onChange={(event) => update(row.id, { type: event.target.value, value: "", file: event.target.value === "file" ? null : undefined })}
+									/>
+								)}
+								{row.type === "file" ? (
+									<span className="kv__value">
+										<FilePicker
+											file={row.file}
+											label={`File for ${name}`}
+											missing={missingFiles.includes(row.file?.fileId)}
+											onChange={(file) => update(row.id, { file })}
+										/>
+									</span>
+								) : (
+									<VariableInput
+										aria-keyshortcuts={REORDER_KEYS}
+										aria-label={`${valuePlaceholder} ${index + 1}`}
+										className="kv__text"
+										data-field="value"
+										data-row={row.id}
+										placeholder={valuePlaceholder}
+										size="sm"
+										value={row.value}
+										wrapperClassName="kv__value"
+										onChange={(event) => update(row.id, { value: event.target.value })}
+										onKeyDown={rowKeys(index, "value")}
+									/>
+								)}
 								<span className="kv__actions">
 									<IconButton
 										className="kv__move"
@@ -159,6 +197,36 @@ export function KeyValueEditor({ label, onChange, rows = [], keyPlaceholder = "K
 						many.
 					</span>
 				)}
+			</div>
+		</div>
+	);
+}
+
+/** Values for the `:name` segments of the address. The address decides which rows exist. */
+export function PathVariableRows({ onChange, problems = {}, rows }) {
+	if (rows.length === 0) return null;
+	return (
+		<div aria-label="Path variables" className="kv kv--path" data-testid="path-variables" role="group">
+			<h3 className="kv__heading">Path variables</h3>
+			<div className="kv__table">
+				{rows.map((row) => (
+					<div className="kv__row" key={row.id}>
+						<span className="kv__name" title={`:${row.key}`}>
+							:{row.key}
+						</span>
+						<span className="kv__value">
+							<VariableInput
+								aria-invalid={problems[row.id] ? true : undefined}
+								aria-label={`Value of path variable ${row.key}`}
+								placeholder="Value"
+								size="sm"
+								value={row.value}
+								onChange={(event) => onChange(rows.map((item) => (item.id === row.id ? { ...item, value: event.target.value } : item)))}
+							/>
+							{problems[row.id] && <span className="field__error">{problems[row.id].message}</span>}
+						</span>
+					</div>
+				))}
 			</div>
 		</div>
 	);

@@ -1,3 +1,5 @@
+import { normalizeRequestUrl } from "../requests/request-url.js";
+
 export const MAX_TABS = 10;
 
 const EMPTY_REQUEST = () => ({
@@ -6,7 +8,7 @@ const EMPTY_REQUEST = () => ({
 	folderId: null,
 	name: "Untitled request",
 	method: "GET",
-	urlTemplate: "http://127.0.0.1:8000/demo/v1/echo",
+	urlTemplate: "http://127.0.0.1:8000/demo/v1/examples/echo",
 	query: [],
 	headers: [],
 	body: { mode: "none" },
@@ -36,7 +38,7 @@ export function createDraftTab({
 	folderId = null,
 	request = null,
 } = {}) {
-	const definition = request ? structuredClone(request) : EMPTY_REQUEST();
+	const definition = request ? normalizeRequestUrl(structuredClone(request)) : EMPTY_REQUEST();
 	const scripts = definition.scripts ?? {};
 	definition.scripts = { preRequest: String(scripts.preRequest ?? ""), test: String(scripts.test ?? "") };
 	definition.assertions = Array.isArray(definition.assertions) ? definition.assertions : [];
@@ -85,7 +87,7 @@ export function workspaceReducer(state, action) {
 			}));
 		case "draft/saved":
 			return updateTab(state, action.tabId, (tab) => {
-				const savedRequest = structuredClone(action.request);
+				const savedRequest = normalizeRequestUrl(structuredClone(action.request));
 				const editedSinceSave =
 					action.savedDraftVersion !== undefined && tab.draftVersion !== action.savedDraftVersion;
 				return {

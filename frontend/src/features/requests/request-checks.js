@@ -3,17 +3,15 @@
 // backend/src/shared/utils/schemas.js (authSchema, requestDefinitionSchema) and
 // backend/src/features/executions/execution.controller.js (sendSchema).
 
+import { credentialFields } from "./request-model.js";
+
 // Same pattern as CREDENTIAL_REFERENCE in schemas.js: the field must contain a {{variable}}.
 export const CREDENTIAL_REFERENCE = /\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}/;
 
-const CREDENTIAL_FIELDS = {
-	bearer: ["tokenTemplate"],
-	basic: ["usernameTemplate", "passwordTemplate"],
-	apiKey: ["valueTemplate"],
-};
-
-export const REFERENCE_MESSAGE = "Use a variable reference, such as {{orders_token}}. Literal values are rejected.";
+export const REFERENCE_MESSAGE = "Use a variable, such as {{orders_token}}. Typed credentials are never saved.";
 export const KEY_NAME_MESSAGE = "Enter a key name.";
+export const PATH_VALUE_MESSAGE = "Enter a value.";
+const OAUTH_REQUIRED = { tokenUrlTemplate: "Enter the token URL.", clientIdTemplate: "Enter the client ID." };
 
 /**
  * Problems that make the backend reject a send, keyed by auth field.
@@ -27,8 +25,17 @@ export function authProblems(auth, { saved }) {
 	const problems = {};
 	if (!auth) return problems;
 	if (auth.mode === "apiKey" && !String(auth.key ?? "").trim()) problems.key = { message: KEY_NAME_MESSAGE, empty: true };
+	if (auth.mode === "oauth2") {
+		const required = {
+			...OAUTH_REQUIRED,
+			...(auth.grant === "authorization_code" ? { authorizationUrlTemplate: "Enter the sign-in URL." } : {}),
+			...(auth.grant === "password" ? { usernameTemplate: "Enter the username." } : {}),
+		};
+		for (const [field, message] of Object.entries(required))
+			if (!String(auth[field] ?? "").trim()) problems[field] = { message, empty: true };
+	}
 	if (saved) {
-		for (const field of CREDENTIAL_FIELDS[auth.mode] ?? []) {
+		for (const field of credentialFields(auth)) {
 			const value = String(auth[field] ?? "");
 			if (!CREDENTIAL_REFERENCE.test(value)) problems[field] = { message: REFERENCE_MESSAGE, empty: !value.trim() };
 		}
@@ -36,10 +43,30 @@ export function authProblems(auth, { saved }) {
 	return problems;
 }
 
-export function sendProblems({ auth, authOverride }) {
-	const saved = authProblems(auth, { saved: true });
+/** Path variables without a value. An address with an empty segment is never what the user wants. */
+function pathProblems(rows = []) {
+	return Object.fromEntries(
+		rows.filter((row) => row.enabled !== false && !String(row.value ?? "").trim()).map((row) => [row.id, { message: PATH_VALUE_MESSAGE, empty: true }]),
+	);
+}
+
+/**
+ * Everything that stops a send, and the section that holds the first problem.
+ * `path` is keyed by row id; `saved` and `override` are keyed by auth field.
+ */
+export function sendProblems({ request, authOverride }) {
+	const path = pathProblems(request.pathVariables);
+	const saved = authProblems(request.auth, { saved: true });
 	const override = authOverride ? authProblems(authOverride, { saved: false }) : {};
-	return { saved, override, count: Object.keys(saved).length + Object.keys(override).length };
+	const pathCount = Object.keys(path).length;
+	return {
+		path,
+		saved,
+		override,
+		count: pathCount + Object.keys(saved).length + Object.keys(override).length,
+		section: pathCount > 0 ? "params" : "auth",
+		summary: pathCount > 0 ? "Fill in the path variables before sending." : "Complete the authentication before sending.",
+	};
 }
 
 /**

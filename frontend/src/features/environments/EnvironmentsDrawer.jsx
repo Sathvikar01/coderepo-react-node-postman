@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, History, KeyRound, Layers, Lock, Plus, Trash2, X } from "lucide-react";
+import { ArrowLeft, Globe, History, KeyRound, Layers, Lock, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
 	Badge,
 	Button,
@@ -16,6 +16,8 @@ import {
 	Skeleton,
 	TextInput,
 } from "../../shared/ui/index.js";
+import { describeVariable, looksSecret } from "../variables/variable-scope.js";
+import { variablesApi } from "../variables/variables.api.js";
 import { environmentApi } from "./environment.api.js";
 
 const blankVariable = () => ({ id: crypto.randomUUID(), key: "", kind: "plain", value: "", enabled: true });
@@ -23,6 +25,15 @@ const KINDS = [
 	{ value: "plain", label: "Value" },
 	{ value: "secretRef", label: "Secret" },
 ];
+const countVariables = (count) => (count === 0 ? "No variables" : `${count} variable${count === 1 ? "" : "s"}`);
+const savedRows = (rows) =>
+	rows.map((row) => ({
+		id: row.id,
+		key: row.key.trim(),
+		kind: row.kind,
+		enabled: row.enabled,
+		...(row.kind === "plain" ? { value: row.value ?? "" } : { alias: row.alias }),
+	}));
 const READ_ONLY_NOTE =
 	"Read-only. Your role cannot create or edit environments. Secret values are never shared; only variable names and alias names travel with a shared environment.";
 
@@ -134,6 +145,120 @@ function VariableRows({ aliases, disabled, onChange, rows }) {
 	);
 }
 
+function VariablesSection({ aliases, canWrite, onChange, rows }) {
+	const secretCount = rows.filter((row) => row.kind === "secretRef").length;
+	return (
+		<section aria-labelledby="envs-vars-title" className="envs__section">
+			<h3 className="envs__heading" id="envs-vars-title">
+				Variables
+				{rows.length > 0 && <Badge className="num">{rows.length}</Badge>}
+			</h3>
+			<VariableRows aliases={aliases} disabled={!canWrite} rows={rows} onChange={onChange} />
+			<p className="envs__hint">
+				<KeyRound aria-hidden="true" size={14} strokeWidth={1.75} />
+				<span>
+					Everyone in this workspace can read a plain value. For a password or a token, choose Secret: the server keeps the value and never
+					shows it.
+					{secretCount > 0 && aliases.length === 0 && " No secret aliases are configured on the server yet."}
+				</span>
+			</p>
+		</section>
+	);
+}
+
+/** Variables that work in every environment. An environment or collection variable with the same name wins. */
+function GlobalsEditor({ aliases, canWrite, globals, onCancel, onSaved }) {
+	const [variables, setVariables] = useState(globals.variables);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState("");
+	const save = async () => {
+		setBusy(true);
+		setError("");
+		try {
+			onSaved(await variablesApi.saveGlobals(globals.revision, savedRows(variables)));
+		} catch (caught) {
+			setError(caught.message);
+			setBusy(false);
+		}
+	};
+	return (
+		<>
+			<DialogHeader
+				actions={<IconButton icon={ArrowLeft} label="Back to environments" onClick={onCancel} />}
+				description="They work in every environment. A collection or environment variable with the same name wins."
+				icon={Globe}
+				title="Global variables"
+			/>
+			<DialogBody>
+				<div className="envs__editor">
+					{!canWrite && <Notice tone="neutral">{READ_ONLY_NOTE}</Notice>}
+					<VariablesSection aliases={aliases} canWrite={canWrite} rows={variables} onChange={setVariables} />
+					{error && <Notice tone="fail">{error}</Notice>}
+				</div>
+			</DialogBody>
+			<DialogFooter>
+				<Button disabled={busy} onClick={onCancel}>
+					{canWrite ? "Cancel" : "Back"}
+				</Button>
+				{canWrite && (
+					<Button pending={busy} variant="primary" onClick={save}>
+						Save global variables
+					</Button>
+				)}
+			</DialogFooter>
+		</>
+	);
+}
+
+/** Values that scripts saved with pm.environment.set and similar calls. They are private and temporary. */
+function SessionValues({ environments, onClear, rows }) {
+	const [busy, setBusy] = useState(false);
+	const clear = async (target) => {
+		setBusy(true);
+		await onClear(target);
+		setBusy(false);
+	};
+	const sourceOf = (row) => {
+		if (row.scope === "globals") return "Global";
+		if (row.scope === "collection") return "Collection";
+		return environments.find((environment) => environment._id === row.scopeId)?.name ?? "Environment";
+	};
+	return (
+		<section aria-labelledby="envs-session-title" className="envs__section" data-testid="session-values">
+			<div className="envs__section-head">
+				<h3 className="envs__heading" id="envs-session-title">
+					Values from scripts
+					<Badge className="num">{rows.length}</Badge>
+				</h3>
+				<Button disabled={busy} size="sm" variant="ghost" onClick={() => clear({})}>
+					Clear all
+				</Button>
+			</div>
+			<p className="envs__empty-line">Only you see them. They replace the saved value until you clear them or the server restarts.</p>
+			<ul aria-label="Values from scripts" className="envs__list">
+				{rows.map((row) => (
+					<li className="envs__session" key={`${row.scope}:${row.scopeId}:${row.key}`}>
+						<code className="envs__session-name">{row.key}</code>
+						<span className="envs__session-value">
+							{row.value === null
+								? "Removed for this session"
+								: describeVariable({ state: looksSecret(row.key) && row.value !== "" ? "masked" : "set", value: String(row.value) })}
+						</span>
+						<span className="envs__meta">{sourceOf(row)}</span>
+						<IconButton
+							disabled={busy}
+							icon={X}
+							label={`Clear ${row.key}`}
+							size="sm"
+							onClick={() => clear({ scope: row.scope, ...(row.scopeId ? { scopeId: row.scopeId } : {}), key: row.key })}
+						/>
+					</li>
+				))}
+			</ul>
+		</section>
+	);
+}
+
 function EnvironmentEditor({ aliases, canWrite = true, environment, onCancel, onSaved, onDeleted }) {
 	const [name, setName] = useState(environment.name);
 	const [variables, setVariables] = useState(environment.variables ?? []);
@@ -147,13 +272,7 @@ function EnvironmentEditor({ aliases, canWrite = true, environment, onCancel, on
 		try {
 			const payload = {
 				name: name.trim(),
-				variables: variables.map((row) => ({
-					id: row.id,
-					key: row.key.trim(),
-					kind: row.kind,
-					enabled: row.enabled,
-					...(row.kind === "plain" ? { value: row.value ?? "" } : { alias: row.alias }),
-				})),
+				variables: savedRows(variables),
 			};
 			const updated = await environmentApi.update(environment._id, environment.revision, payload);
 			onSaved(updated);
@@ -177,7 +296,6 @@ function EnvironmentEditor({ aliases, canWrite = true, environment, onCancel, on
 			setBusy(false);
 		}
 	};
-	const secretCount = variables.filter((row) => row.kind === "secretRef").length;
 
 	return (
 		<>
@@ -193,21 +311,7 @@ function EnvironmentEditor({ aliases, canWrite = true, environment, onCancel, on
 					<Field label="Name">
 						<TextInput maxLength={80} readOnly={!canWrite} value={name} onChange={(event) => setName(event.target.value)} />
 					</Field>
-					<section aria-labelledby="envs-vars-title" className="envs__section">
-						<h3 className="envs__heading" id="envs-vars-title">
-							Variables
-							{variables.length > 0 && <Badge className="num">{variables.length}</Badge>}
-						</h3>
-						<VariableRows aliases={aliases} disabled={!canWrite} rows={variables} onChange={setVariables} />
-						<p className="envs__hint">
-							<KeyRound aria-hidden="true" size={14} strokeWidth={1.75} />
-							<span>
-								Plain values are stored as written. Anyone who can read this profile can see them. Secrets store only the alias;
-								the server resolves the value at send time and never returns it to the browser.
-								{secretCount > 0 && aliases.length === 0 && " No secret aliases are configured on the server yet."}
-							</span>
-						</p>
-					</section>
+					<VariablesSection aliases={aliases} canWrite={canWrite} rows={variables} onChange={setVariables} />
 					{error && <Notice tone="fail">{error}</Notice>}
 				</div>
 			</DialogBody>
@@ -244,19 +348,29 @@ function EnvironmentEditor({ aliases, canWrite = true, environment, onCancel, on
 	);
 }
 
-export function EnvironmentsDrawer({ activeEnvironmentId, canWrite = false, onClose, onDeleted, onOpenVersions, onSaved, onSelect }) {
+export function EnvironmentsDrawer({ activeEnvironmentId, canWrite = false, onClose, onDeleted, onOpenVersions, onSaved, onSelect, onVariablesChanged }) {
 	const [environments, setEnvironments] = useState([]);
 	const [aliases, setAliases] = useState([]);
 	const [editing, setEditing] = useState(null);
 	const [error, setError] = useState("");
 	const [loading, setLoading] = useState(true);
 	const [creating, setCreating] = useState(false);
+	const [globals, setGlobals] = useState(null);
+	const [editingGlobals, setEditingGlobals] = useState(false);
+	const [session, setSession] = useState([]);
 
 	const load = async () => {
 		setLoading(true);
 		setError("");
 		try {
-			const [list, aliasList] = await Promise.all([environmentApi.list(), environmentApi.secretAliases()]);
+			const [list, aliasList, globalRecord, sessionRows] = await Promise.all([
+				environmentApi.list(),
+				environmentApi.secretAliases(),
+				variablesApi.globals(),
+				variablesApi.session(),
+			]);
+			setGlobals(globalRecord);
+			setSession(sessionRows);
 			setEnvironments(list);
 			setAliases(aliasList);
 		} catch (caught) {
@@ -293,6 +407,17 @@ export function EnvironmentsDrawer({ activeEnvironmentId, canWrite = false, onCl
 		}
 	};
 
+	const clearSession = async (target) => {
+		setError("");
+		try {
+			await variablesApi.clearSession(target);
+			setSession(await variablesApi.session());
+			onVariablesChanged?.();
+		} catch (caught) {
+			setError(caught.message);
+		}
+	};
+
 	const newButton = (
 		<Button
 			disabled={!canWrite}
@@ -322,17 +447,33 @@ export function EnvironmentsDrawer({ activeEnvironmentId, canWrite = false, onCl
 					}}
 					onSaved={(updated) => {
 						setEnvironments((current) =>
-							current.map((item) => (item._id === updated._id ? { ...item, name: updated.name, revision: updated.revision } : item)),
+							current.map((item) =>
+								item._id === updated._id
+									? { ...item, name: updated.name, revision: updated.revision, variableCount: updated.variables.length }
+									: item,
+							),
 						);
 						setEditing(updated);
 						onSaved(updated);
+					}}
+				/>
+			) : editingGlobals ? (
+				<GlobalsEditor
+					aliases={aliases}
+					canWrite={canWrite}
+					globals={globals}
+					onCancel={() => setEditingGlobals(false)}
+					onSaved={(updated) => {
+						setGlobals(updated);
+						setEditingGlobals(false);
+						onVariablesChanged?.();
 					}}
 				/>
 			) : (
 				<>
 					<DialogHeader
 						actions={newButton}
-						description="Variables resolve at send time from the active environment."
+						description="One set of variables for each server. A send uses the active one."
 						icon={Layers}
 						title="Environments"
 					/>
@@ -368,9 +509,18 @@ export function EnvironmentsDrawer({ activeEnvironmentId, canWrite = false, onCl
 												data-testid="environment-row"
 												key={environment._id}
 											>
-												<button className="envs__open" type="button" onClick={() => open(environment)}>
-													<span className="envs__name">{environment.name}</span>
-													<span className="envs__meta num">Revision {environment.revision}</span>
+												<button
+													aria-label={`${canWrite ? "Edit" : "View"} ${environment.name}`}
+													className="envs__open"
+													type="button"
+													onClick={() => open(environment)}
+												>
+													<span className="envs__name">
+														{environment.name}
+														{active && <Badge tone="ok">Active</Badge>}
+													</span>
+													<span className="envs__meta num">{countVariables(environment.variableCount ?? 0)}</span>
+													{canWrite && <Pencil aria-hidden="true" className="envs__pencil" size={14} strokeWidth={1.75} />}
 												</button>
 												<div className="envs__actions">
 													{onOpenVersions && (
@@ -381,7 +531,6 @@ export function EnvironmentsDrawer({ activeEnvironmentId, canWrite = false, onCl
 															onClick={() => onOpenVersions(environment)}
 														/>
 													)}
-													{active && <Badge tone="ok">Active</Badge>}
 													<Button
 														aria-label={active ? `Stop using ${environment.name}` : `Use ${environment.name}`}
 														size="sm"
@@ -396,6 +545,23 @@ export function EnvironmentsDrawer({ activeEnvironmentId, canWrite = false, onCl
 									})}
 								</ul>
 							)}
+							{!loading && globals && (
+								<ul aria-label="Variables for every environment" className="envs__list">
+									<li className="envs__row">
+										<button
+											className="envs__open"
+											data-testid="open-globals"
+											type="button"
+											onClick={() => setEditingGlobals(true)}
+										>
+											<span className="envs__name">Global variables</span>
+											<span className="envs__meta num">{countVariables(globals.variables.length)}. They work in every environment.</span>
+											{canWrite && <Pencil aria-hidden="true" className="envs__pencil" size={14} strokeWidth={1.75} />}
+										</button>
+									</li>
+								</ul>
+							)}
+							{!loading && session.length > 0 && <SessionValues environments={environments} rows={session} onClear={clearSession} />}
 						</div>
 					</DialogBody>
 					<DialogFooter>

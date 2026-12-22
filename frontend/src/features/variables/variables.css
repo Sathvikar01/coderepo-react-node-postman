@@ -1,0 +1,159 @@
+/* Variable marks behind an input (.vinput) and the panel that explains them (.vpop) */
+
+.vinput {
+	position: relative;
+	display: block;
+	min-width: 0;
+}
+
+.vinput__layer.input {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	height: 100%;
+	border-color: transparent;
+	color: transparent;
+	white-space: pre;
+	overflow: hidden;
+	pointer-events: none;
+	user-select: none;
+}
+
+.vinput__field.input {
+	position: relative;
+	background: transparent;
+}
+
+.vinput--disabled .vinput__layer {
+	background: var(--paper);
+}
+
+.vinput__mark {
+	flex: none;
+	padding-block: 2px;
+	border-radius: var(--radius-stamp);
+	background: var(--signal-soft);
+	box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--signal) 55%, transparent);
+	color: transparent;
+	transition: background-color var(--dur-fast) ease;
+}
+
+.vinput__mark[data-state="missing"] {
+	background: var(--fail-soft);
+	box-shadow: inset 0 -2px 0 var(--fail);
+}
+
+.vinput__mark[data-state="secret"],
+.vinput__mark[data-state="masked"] {
+	background: var(--warn-soft);
+	box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--warn) 60%, transparent);
+}
+
+.vpop {
+	position: fixed;
+	inset: auto;
+	min-width: 180px;
+	max-width: min(420px, calc(100vw - 16px));
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-panel);
+	background: var(--sheet-raised);
+	box-shadow: var(--shadow-popover);
+	color: var(--ink);
+	font-size: var(--text-sm);
+	animation: menu-in var(--dur-fast) var(--ease-out);
+}
+
+.vpop__list {
+	display: grid;
+	gap: var(--space-2);
+	margin: 0;
+}
+
+.vpop__item {
+	display: grid;
+	gap: 1px;
+}
+
+.vpop__item + .vpop__item {
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--rule);
+}
+
+.vpop__name {
+	color: var(--ink-soft);
+	font-family: var(--font-code);
+	font-size: var(--text-xs);
+}
+
+.vpop__value {
+	display: -webkit-box;
+	margin: 0;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	font-family: var(--font-code);
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+}
+
+.vpop__item:not([data-state="set"]) .vpop__value {
+	font-family: var(--font-ui);
+}
+
+.vpop__item[data-state="missing"] .vpop__value {
+	color: var(--fail);
+	font-weight: var(--weight-medium);
+}
+
+.vpop__source {
+	margin: 0;
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+}
+
+.vpop__link {
+	margin-top: var(--space-2);
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--signal-ink);
+	font: inherit;
+	font-weight: var(--weight-medium);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	cursor: pointer;
+}
+
+.vpop--names {
+	padding: var(--space-1);
+}
+
+.vpop__option {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-4);
+	padding: 5px var(--space-2);
+	border-radius: 5px;
+	cursor: pointer;
+}
+
+.vpop__option[aria-selected="true"] {
+	background: var(--sheet-hover);
+}
+
+.vpop__option .vpop__name {
+	color: var(--ink);
+	font-size: var(--text-sm);
+}
+
+.vpop__hint {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}

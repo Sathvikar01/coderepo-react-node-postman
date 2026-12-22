@@ -7,7 +7,7 @@ const request = (overrides = {}) => ({
 	folderId: null,
 	name: "Probe",
 	method: "GET",
-	urlTemplate: "http://127.0.0.1:8000/demo/v1/echo",
+	urlTemplate: "http://127.0.0.1:8000/demo/v1/examples/echo",
 	query: [],
 	headers: [],
 	body: { mode: "none" },

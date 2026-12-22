@@ -652,7 +652,7 @@ function DecisionSection({ busy, canDecide, decisionable, detail, isAssignee, is
 						label={reasonFor === "waive" ? "Waiver reason" : "Change request reason"}
 						optional={reasonFor !== "waive"}
 					>
-						<TextArea autoFocus maxLength={500} rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
+						<TextArea data-autofocus maxLength={500} rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
 					</Field>
 					<div className="reviews__actions">
 						<Button disabled={busy} size="sm" variant="ghost" onClick={() => setReasonFor(null)}>

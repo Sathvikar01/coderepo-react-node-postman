@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { WorkspaceLogin } from "./features/auth/WorkspaceLogin.jsx";
 import { authApi } from "./features/auth/auth.api.js";
@@ -23,6 +23,8 @@ import {
 import { DocsView } from "./features/docs/DocsView.jsx";
 import { EnvironmentsDrawer } from "./features/environments/EnvironmentsDrawer.jsx";
 import { environmentApi } from "./features/environments/environment.api.js";
+import { useVariableScope } from "./features/variables/useVariableScope.js";
+import { VariableProvider } from "./features/variables/VariableInput.jsx";
 import { executionApi } from "./features/executions/execution.api.js";
 import { FlightRecorderDialog } from "./features/execution-intelligence/FlightRecorderDialog.jsx";
 import { InvestigationDialog } from "./features/execution-intelligence/InvestigationDialog.jsx";
@@ -188,6 +190,8 @@ export default function App() {
 	const [dialogError, setDialogError] = useState("");
 	const [toasts, setToasts] = useState([]);
 	const [historyRefresh, setHistoryRefresh] = useState(0);
+	const [variablesVersion, setVariablesVersion] = useState(0);
+	const focusUrlAfterOpen = useRef(false);
 	const [flightRecorder, setFlightRecorder] = useState(null);
 	const [proofOpen, setProofOpen] = useState(false);
 	const [proofSeed, setProofSeed] = useState(null);
@@ -856,9 +860,29 @@ export default function App() {
 		dispatch({ type: "draft/close", tabId });
 	};
 
+	// Where a request resolves its variables. The send and the OAuth panel must use the same context.
+	const contextFor = (tab) => ({
+		...(tab.collectionId ? { collectionId: tab.collectionId, requestId: tab.request.id, collectionRevision: tab.collectionRevision } : {}),
+		...(state.activeEnvironmentId ? { environmentId: state.activeEnvironmentId, environmentRevision: activeEnvironmentRevision } : {}),
+		...(tab.replayHistoryId ? { replayHistoryId: tab.replayHistoryId } : {}),
+	});
+
 	const activeEnvironmentRevision = state.activeEnvironmentId
 		? environments.find((environment) => environment._id === state.activeEnvironmentId)?.revision
 		: undefined;
+
+	const { scope, scopeFor } = useVariableScope({
+		collection: activeCollection,
+		enabled: Boolean(profile),
+		environmentId: state.activeEnvironmentId,
+		environmentRevision: activeEnvironmentRevision,
+		refreshKey: `${historyRefresh}:${variablesVersion}`,
+		workspaceId: activeWorkspaceId,
+	});
+	const variableContext = useMemo(
+		() => ({ scope, scopeFor, onManage: () => openDialog({ kind: "environments" }) }),
+		[scope, scopeFor, openDialog],
+	);
 
 	const {
 		reconcile: startReconciliation,
@@ -970,19 +994,7 @@ export default function App() {
 			tabId: activeTab.id,
 			draftVersion: activeTab.draftVersion,
 			request: activeTab.request,
-			context: {
-				...(activeTab.collectionId
-					? {
-							collectionId: activeTab.collectionId,
-							requestId: activeTab.request.id,
-							collectionRevision: activeTab.collectionRevision,
-						}
-					: {}),
-				...(state.activeEnvironmentId
-					? { environmentId: state.activeEnvironmentId, environmentRevision: activeEnvironmentRevision }
-					: {}),
-				...(activeTab.replayHistoryId ? { replayHistoryId: activeTab.replayHistoryId } : {}),
-			},
+			context: contextFor(activeTab),
 			...(authOverrides[activeTab.id] ? { authOverride: authOverrides[activeTab.id] } : {}),
 		};
 		try {
@@ -1060,18 +1072,32 @@ export default function App() {
 	};
 
 	const deleteExample = async (example) => {
+		if (busy) return;
+		setBusy(true);
+		setDialogError("");
 		try {
 			await exampleApi.remove(example._id);
 			setExamplesVersion((current) => current + 1);
+			setDialog(null);
 			toast("Example deleted.");
 		} catch (error) {
-			toast(error.message, "error");
+			setDialogError(error.message);
+		} finally {
+			setBusy(false);
 		}
 	};
 
 	const cancel = async () => {
 		if (!activeTab?.executionId) return;
 		await cancelExecution(activeTab.id, activeTab.executionId);
+	};
+
+	const addCollection = async (input) => {
+		const created = await collectionApi.create(input);
+		const aggregate = await collectionApi.get(created._id);
+		setCollections((current) => [...current, aggregate]);
+		savePreferences({ collectionOrder: [...state.collectionOrder, aggregate._id] });
+		return aggregate;
 	};
 
 	const applyAggregate = async (collection, aggregate, { keepDraft = false, successMessage } = {}) => {
@@ -1167,13 +1193,24 @@ export default function App() {
 		}
 	};
 
-	const saveAsNewRequest = async ({ collectionId, folderId, name }, draftRequest = activeTab?.request, tabId = activeTab?.id ?? null) => {
-		const collection = collections.find((item) => item._id === collectionId);
-		if (!collection || !draftRequest) return;
+	const saveAsNewRequest = async (target, draftRequest = activeTab?.request, tabId = activeTab?.id ?? null) => {
+		const { name } = target;
+		if (!draftRequest) return;
 		const savedDraftVersion = tabId ? state.tabs.find((tab) => tab.id === tabId)?.draftVersion : undefined;
 		setBusy(true);
 		try {
-			const next = addRequest({ ...collection, requests: collection.requests }, { ...draftRequest, name }, folderId).aggregate;
+			let collection = collections.find((item) => target.collectionId ? item._id === target.collectionId : item.name === target.collectionName);
+			// Collection names are unique, so a retry after a failed save finds the collection that the first try made.
+			if (!collection && !target.collectionName) return;
+			collection ??= await addCollection({ name: target.collectionName });
+			let base = collection;
+			let folderId = target.folderId ?? null;
+			if (target.folderName) {
+				const added = addFolder(collection, target.folderName);
+				base = added.aggregate;
+				folderId = added.folder.id;
+			}
+			const next = addRequest(base, { ...draftRequest, name }, folderId).aggregate;
 			const updated = await applyAggregate(collection, next);
 			if (tabId) {
 				dispatch({
@@ -1380,8 +1417,20 @@ export default function App() {
 		return true;
 	};
 
-	const shortcutHandlers = useRef({ send: null, saveDraft: null, dialogOpen: false });
-	shortcutHandlers.current = { send, saveDraft, dialogOpen: Boolean(dialog || flightRecorder || investigation || whyInspector || runner || proofOpen || productSurface) };
+	const newTab = () => {
+		if (!openDraftTab(createDraftTab())) return;
+		// Typing or pasting replaces the sample address at once. A touch keyboard must not open by itself.
+		if (window.matchMedia("(pointer: fine)").matches) focusUrlAfterOpen.current = true;
+	};
+	useEffect(() => {
+		if (!focusUrlAfterOpen.current) return;
+		focusUrlAfterOpen.current = false;
+		const field = document.querySelector('[data-testid="request-url"]');
+		field?.focus();
+		field?.select();
+	}, [state.activeTabId]);
+	const shortcutHandlers = useRef({});
+	shortcutHandlers.current = { send, saveDraft, newTab, closeActiveTab: () => activeTab && closeTab(activeTab.id), dialogOpen: Boolean(dialog || flightRecorder || investigation || whyInspector || runner || proofOpen || productSurface) };
 
 	useEffect(() => {
 		const onKeyDown = (event) => {
@@ -1397,6 +1446,9 @@ export default function App() {
 			if (intent) event.preventDefault();
 			if (intent === "send") shortcutHandlers.current.send?.();
 			if (intent === "save") shortcutHandlers.current.saveDraft?.();
+			if (event.repeat) return;
+			if (intent === "new-tab") shortcutHandlers.current.newTab?.();
+			if (intent === "close-tab") shortcutHandlers.current.closeActiveTab?.();
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
@@ -1463,10 +1515,7 @@ export default function App() {
 		async createCollection({ name, description }) {
 			setBusy(true);
 			try {
-				const created = await collectionApi.create({ name, description });
-				const aggregate = await collectionApi.get(created._id);
-				setCollections((current) => [...current, aggregate]);
-				savePreferences({ collectionOrder: [...state.collectionOrder, aggregate._id] });
+				await addCollection({ name, description });
 				setDialog(null);
 				toast("Collection created.");
 			} catch (error) {
@@ -1544,6 +1593,7 @@ export default function App() {
 				toast("Folder deleted.");
 			}
 		},
+		deleteExample,
 		reloadCollection,
 		saveAsNewRequest,
 	};
@@ -1777,7 +1827,7 @@ export default function App() {
 		setProofOpen(true);
 	};
 	const paletteActions = [
-		{ id: "new-request", group: "Requests", label: "New request", icon: Plus, run: () => openDraftTab(createDraftTab()) },
+		{ id: "new-request", group: "Requests", label: "New request", icon: Plus, hint: "Alt+N", run: newTab },
 		{ id: "import-curl", group: "Requests", label: "Import cURL command", icon: ClipboardPaste, keywords: "paste", run: () => openDialog({ kind: "import-curl" }) },
 		...(activeTab
 			? [{ id: "code-snippet", group: "Requests", label: "Export request as code", icon: Code2, keywords: "snippet curl fetch", run: () => openDialog({ kind: "code-snippet" }) }]
@@ -1821,7 +1871,7 @@ export default function App() {
 		return result.error || result.outcome === "FAILED" ? "fail" : "idle";
 	};
 
-	return (
+	const shell = (
 		<div className="shell" data-nav={navOpen ? "open" : "closed"} data-testid="app-shell">
 			<a className="skip-link" href="#workbench">
 				Skip to the request
@@ -2046,7 +2096,7 @@ export default function App() {
 						onChanged={() => setExamplesVersion((current) => current + 1)}
 						onCopyMockUrl={copyMockUrl}
 						onCreate={() => setExampleDialog({ mode: "manual", example: null })}
-						onDelete={deleteExample}
+						onDelete={(example) => openDialog({ kind: "delete-example", example })}
 						onEdit={(example) => setExampleDialog({ mode: "edit", example })}
 					/>
 				)}
@@ -2081,6 +2131,7 @@ export default function App() {
 								{tab.dirty && <span aria-label="Unsaved changes" className="tabstrip__dirty" data-testid="dirty-dot" role="img" />}
 								<button
 									aria-label={`Close ${tab.name}`}
+									title="Close tab (Alt+W)"
 									className="tabstrip__close"
 									tabIndex={-1}
 									type="button"
@@ -2094,7 +2145,7 @@ export default function App() {
 							</div>
 						))}
 					</div>
-					<IconButton className="tabstrip__new" data-testid="new-request" icon={Plus} label="New request" size="sm" onClick={() => openDraftTab(createDraftTab())} />
+					<IconButton className="tabstrip__new" aria-keyshortcuts="Alt+N" data-testid="new-request" icon={Plus} label="New request (Alt+N)" size="sm" onClick={newTab} />
 					<IconButton className="tabstrip__new" icon={ClipboardPaste} label="Import cURL" size="sm" onClick={() => openDialog({ kind: "import-curl" })} />
 				</div>
 				{activeTab ? (
@@ -2140,19 +2191,17 @@ export default function App() {
 									canExecute={workspaceCapabilities.execute === true}
 									canWrite={workspaceCapabilities.writeCollections === true}
 									collectionAuth={activeCollectionAuth}
-									draftVersion={activeTab.draftVersion}
-									environments={environments}
+									executionContext={contextFor(activeTab)}
 									executionPolicy={executionPolicy}
 									hasCollection={Boolean(activeTab.collectionId)}
 									request={activeTab.request}
 									running={["running", "reconciling"].includes(activeTab.status)}
 									savedName={activeTab.collectionName}
-									onCancel={() => {
-										openDraftTab(createDraftTab());
-									}}
+									onCancel={newTab}
 									onChange={updateDraft}
 									onExport={() => openDialog({ kind: "code-snippet" })}
 									onOverrideChange={(override) => setAuthOverrides((current) => ({ ...current, [activeTab.id]: override }))}
+									onPasteCurl={(text) => openDialog({ kind: "import-curl", text })}
 									onSave={saveDraft}
 									onSend={["running", "reconciling"].includes(activeTab.status) ? cancel : send}
 								/>
@@ -2238,7 +2287,7 @@ export default function App() {
 							<code>http://127.0.0.1:8000/demo/v1</code>.
 						</p>
 						<div className="start__actions">
-							<Button data-testid="start-new-request" icon={Plus} variant="primary" onClick={() => openDraftTab(createDraftTab())}>
+							<Button data-testid="start-new-request" icon={Plus} variant="primary" onClick={newTab}>
 								New request
 							</Button>
 							<Button icon={ClipboardPaste} onClick={() => openDialog({ kind: "import-curl" })}>
@@ -2251,6 +2300,11 @@ export default function App() {
 								<Kbd>K</Kbd>
 							</dt>
 							<dd>Search requests and commands</dd>
+							<dt>
+								<Kbd>Alt</Kbd>
+								<Kbd>N</Kbd>
+							</dt>
+							<dd>New request tab (Alt W closes it)</dd>
 							<dt>
 								<Kbd>{MOD_KEY}</Kbd>
 								<Kbd>Enter</Kbd>
@@ -2294,6 +2348,7 @@ export default function App() {
 						toast("Environment saved.");
 					}}
 					onSelect={(environmentId) => savePreferences({ activeEnvironmentId: environmentId })}
+					onVariablesChanged={() => setVariablesVersion((current) => current + 1)}
 				/>
 			)}
 			{dialog?.kind === "local-runtime" && (
@@ -2327,4 +2382,6 @@ export default function App() {
 			</div>
 		</div>
 	);
+
+	return <VariableProvider value={variableContext}>{shell}</VariableProvider>;
 }

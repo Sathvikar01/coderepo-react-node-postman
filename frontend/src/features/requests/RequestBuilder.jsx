@@ -1,47 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { Code2, FilePlus2, Save, Send, Square } from "lucide-react";
-import {
-	Button,
-	Field,
-	Menu,
-	Notice,
-	SegmentedControl,
-	Select,
-	Switch,
-	Tab,
-	TabList,
-	TabPanel,
-	Tabs,
-	TextArea,
-	TextInput,
-} from "../../shared/ui/index.js";
+import { Button, Field, Menu, Notice, SegmentedControl, Tab, TabList, TabPanel, Tabs, TextInput } from "../../shared/ui/index.js";
 import { AssertionEditor } from "../scripts/AssertionEditor.jsx";
 import { ScriptEditor } from "../scripts/ScriptEditor.jsx";
 import { assertionsOf, enabledAssertionCount } from "../scripts/assertions.js";
 import { dialogStackSize } from "../../shared/components/dialog-stack.js";
 import { workspaceShortcutIntent } from "../workspace/workspace-workflow.js";
-import { KeyValueEditor } from "./KeyValueEditor.jsx";
-import { seedOverride, sendProblems, timeoutBlur, timeoutEdit } from "./request-checks.js";
+import { AuthEditor } from "./AuthEditor.jsx";
+import { BodyEditor } from "./BodyEditor.jsx";
+import { KeyValueEditor, PathVariableRows } from "./KeyValueEditor.jsx";
+import { sendProblems, timeoutBlur, timeoutEdit } from "./request-checks.js";
+import { NO_BODY_METHODS } from "./request-model.js";
+import { MethodField, UrlField } from "./RequestLine.jsx";
 
-const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-const NO_BODY_METHODS = ["GET", "HEAD"];
-const BODY_MODES = [
-	{ value: "none", label: "None" },
-	{ value: "json", label: "JSON" },
-	{ value: "text", label: "Text" },
-	{ value: "urlencoded", label: "Form" },
-];
-const AUTH_MODES = [
-	{ value: "inherit", label: "Inherit from collection" },
-	{ value: "none", label: "No auth" },
-	{ value: "bearer", label: "Bearer token" },
-	{ value: "basic", label: "Basic auth" },
-	{ value: "apiKey", label: "API key" },
-];
-const API_KEY_PLACEMENT = [
-	{ value: "header", label: "Header" },
-	{ value: "query", label: "Query parameter" },
-];
 const SCRIPT_PHASES = [
 	{ value: "preRequest", label: "Pre-request" },
 	{ value: "test", label: "Post-response" },
@@ -56,194 +27,6 @@ const SetMark = () => (
 		<span className="sr-only">(set)</span>
 	</>
 );
-
-function defaultAuth(mode) {
-	if (mode === "bearer") return { mode: "bearer", tokenTemplate: "" };
-	if (mode === "basic") return { mode: "basic", usernameTemplate: "", passwordTemplate: "" };
-	if (mode === "apiKey") return { mode: "apiKey", key: "", valueTemplate: "", in: "header" };
-	if (mode === "inherit") return { mode: "inherit" };
-	return { mode: "none" };
-}
-
-function AuthEditor({ auth, authOverride, collectionAuth, onAuthChange, onOverrideChange, problems, showEmpty }) {
-	// A non-null override means "send-only" mode: it applies to the next send and is never saved.
-	const sendOnly = authOverride != null;
-	const saved = auth ?? { mode: "none" };
-	const effective = sendOnly ? authOverride : saved;
-	const mode = effective.mode ?? "none";
-	const commit = (next) => (sendOnly ? onOverrideChange(next) : onAuthChange(next));
-	const update = (patch) => commit({ ...effective, ...patch });
-	// Send-only values can be real credentials, so they are masked on screen.
-	const secretType = sendOnly ? "password" : "text";
-	const inheritSource = saved.mode === "inherit" ? collectionAuth : null;
-	const shown = sendOnly ? problems.override : problems.saved;
-	// Blank fields are flagged only after a blocked send; typed literal values at once.
-	const errorFor = (field) => (shown[field] && (showEmpty || !shown[field].empty) ? shown[field].message : null);
-	const savedBroken = sendOnly && Object.keys(problems.saved).length > 0;
-
-	return (
-		<div className="rb__form">
-			<Switch
-				checked={sendOnly}
-				description="Use credentials for the next send only. They are never saved."
-				label="Send-only override"
-				onChange={(next) => onOverrideChange(next ? seedOverride(auth, collectionAuth) : null)}
-			/>
-			<Field label={sendOnly ? "Override type" : "Type"}>
-				<Select aria-label="Authentication mode" options={AUTH_MODES} value={mode} onChange={(event) => commit(defaultAuth(event.target.value))} />
-			</Field>
-			{!sendOnly && mode === "inherit" && (
-				<p className="rb__hint">
-					{inheritSource
-						? `Inherited from the collection: ${inheritSource.mode === "none" ? "no authentication" : inheritSource.mode}.`
-						: "Save this request to a collection to inherit its authentication."}
-				</p>
-			)}
-			{mode === "bearer" && (
-				<Field error={errorFor("tokenTemplate")} label="Token">
-					<TextInput
-						autoComplete="off"
-						code
-						placeholder="{{orders_token}}"
-						spellCheck={false}
-						type={secretType}
-						value={effective.tokenTemplate ?? ""}
-						onChange={(event) => update({ tokenTemplate: event.target.value })}
-					/>
-				</Field>
-			)}
-			{mode === "basic" && (
-				<div className="rb__pair">
-					<Field error={errorFor("usernameTemplate")} label="Username">
-						<TextInput
-							autoComplete="off"
-							code
-							spellCheck={false}
-							value={effective.usernameTemplate ?? ""}
-							onChange={(event) => update({ usernameTemplate: event.target.value })}
-						/>
-					</Field>
-					<Field error={errorFor("passwordTemplate")} label="Password">
-						<TextInput
-							autoComplete="off"
-							code
-							spellCheck={false}
-							type={secretType}
-							value={effective.passwordTemplate ?? ""}
-							onChange={(event) => update({ passwordTemplate: event.target.value })}
-						/>
-					</Field>
-				</div>
-			)}
-			{mode === "apiKey" && (
-				<>
-					<div className="rb__pair">
-						<Field error={errorFor("key")} label="Key name">
-							<TextInput
-								autoComplete="off"
-								code
-								maxLength={256}
-								placeholder="X-API-Key"
-								spellCheck={false}
-								value={effective.key ?? ""}
-								onChange={(event) => update({ key: event.target.value })}
-							/>
-						</Field>
-						<Field error={errorFor("valueTemplate")} label="Value">
-							<TextInput
-								autoComplete="off"
-								code
-								spellCheck={false}
-								type={secretType}
-								value={effective.valueTemplate ?? ""}
-								onChange={(event) => update({ valueTemplate: event.target.value })}
-							/>
-						</Field>
-					</div>
-					<Field label="Add to">
-						<Select options={API_KEY_PLACEMENT} value={effective.in ?? "header"} onChange={(event) => update({ in: event.target.value })} />
-					</Field>
-				</>
-			)}
-			{!sendOnly && ["bearer", "basic", "apiKey"].includes(mode) && (
-				<p className="rb__hint">
-					Every send and save needs credential fields as variable references, such as <code className="code">{"{{orders_token}}"}</code>.
-					To send a literal value once, use a send-only override.
-				</p>
-			)}
-			{savedBroken && (
-				<p className="rb__hint rb__hint--warn" role="status">
-					The saved authentication is not valid, and every send includes it. Turn off the override to fix it.
-				</p>
-			)}
-		</div>
-	);
-}
-
-function jsonProblem(text) {
-	if (!text.trim() || text.includes("{{")) return null;
-	try {
-		JSON.parse(text);
-		return null;
-	} catch (error) {
-		return error.message;
-	}
-}
-
-function BodyEditor({ body, method, onChange }) {
-	if (NO_BODY_METHODS.includes(method)) {
-		return <p className="rb__hint">{method} requests do not send a body. Change the method to add one.</p>;
-	}
-	const update = (patch) => onChange({ ...body, ...patch });
-	const changeMode = (mode) => {
-		if (mode === "none") return onChange({ mode: "none" });
-		if (mode === "json") return onChange({ mode: "json", text: body.mode === "json" ? (body.text ?? "") : "{\n  \n}" });
-		if (mode === "text") return onChange({ mode: "text", text: body.mode === "text" ? (body.text ?? "") : "", contentType: "text/plain" });
-		return onChange({ mode: "urlencoded", rows: body.mode === "urlencoded" ? (body.rows ?? []) : [] });
-	};
-	const problem = body.mode === "json" ? jsonProblem(body.text ?? "") : null;
-	const canFormat = body.mode === "json" && !problem && (body.text ?? "").trim() && !(body.text ?? "").includes("{{");
-
-	return (
-		<div className="rb__form">
-			<div className="rb__toolbar">
-				<SegmentedControl label="Body type" options={BODY_MODES} size="sm" value={body.mode} onChange={changeMode} />
-				{canFormat && (
-					<Button size="sm" variant="ghost" onClick={() => update({ text: JSON.stringify(JSON.parse(body.text), null, 2) })}>
-						Format JSON
-					</Button>
-				)}
-			</div>
-			{body.mode === "none" && <p className="rb__hint">This request has no body.</p>}
-			{(body.mode === "json" || body.mode === "text") && (
-				<TextArea
-					aria-label={body.mode === "json" ? "JSON body" : "Text body"}
-					className="rb__code"
-					code
-					rows={12}
-					spellCheck={false}
-					value={body.text ?? ""}
-					onChange={(event) => update({ text: event.target.value })}
-				/>
-			)}
-			{body.mode === "json" && (
-				<p className={problem ? "rb__hint rb__hint--warn" : "rb__hint"} role={problem ? "status" : undefined}>
-					{problem
-						? `Not valid JSON yet: ${problem}`
-						: "Variables are inserted as written, then the JSON is checked. Escape quotes and line breaks in string values yourself."}
-				</p>
-			)}
-			{body.mode === "text" && (
-				<Field label="Content type">
-					<TextInput code spellCheck={false} value={body.contentType ?? "text/plain"} onChange={(event) => update({ contentType: event.target.value })} />
-				</Field>
-			)}
-			{body.mode === "urlencoded" && (
-				<KeyValueEditor keyPlaceholder="Field" label="Form fields" rows={body.rows ?? []} onChange={(rows) => update({ rows })} />
-			)}
-		</div>
-	);
-}
 
 function TimeoutField({ bounds, value, onCommit }) {
 	const [text, setText] = useState(String(value));
@@ -290,14 +73,14 @@ export function RequestBuilder({
 	canExecute = false,
 	canWrite = false,
 	collectionAuth,
-	draftVersion,
-	environments,
+	executionContext,
 	executionPolicy,
 	hasCollection,
 	onCancel,
 	onChange,
 	onExport,
 	onOverrideChange,
+	onPasteCurl,
 	onSave,
 	onSend,
 	request,
@@ -311,7 +94,6 @@ export function RequestBuilder({
 	const scripts = { preRequest: request.scripts?.preRequest ?? "", test: request.scripts?.test ?? "" };
 	const scriptCount = (scripts.preRequest.trim() ? 1 : 0) + (scripts.test.trim() ? 1 : 0);
 	const reason = readOnlyReason(canWrite, canExecute);
-	const environmentCount = environments?.length ?? 0;
 	const rootReference = useRef(null);
 	const focusProblem = useRef(false);
 	// Blank required fields show their error only after a send was blocked, per request.
@@ -322,11 +104,11 @@ export function RequestBuilder({
 		setShowEmpty(false);
 	}
 	// Inputs the backend rejects on every send; the send is held back until they are fixed.
-	const problems = sendProblems({ auth: request.auth, authOverride });
+	const problems = sendProblems({ request, authOverride });
 	const blocked = canExecute && !running && problems.count > 0;
 	const revealProblems = () => {
 		setShowEmpty(true);
-		setSection("auth");
+		setSection(problems.section);
 		focusProblem.current = true;
 	};
 	const sendOrReveal = () => (blocked ? revealProblems() : onSend());
@@ -353,11 +135,14 @@ export function RequestBuilder({
 		return () => window.removeEventListener("keydown", onKeyDown, true);
 	}, []);
 
+	// "No auth" counts as a setting only when it turns off the authentication of the collection.
+	const authSet =
+		authOverride != null || (request.auth.mode === "none" ? (collectionAuth?.mode ?? "none") !== "none" : request.auth.mode !== "inherit");
 	const sections = [
-		{ id: "params", label: "Params", count: countEnabled(request.query) },
+		{ id: "params", label: "Params", count: countEnabled(request.query) + (request.pathVariables?.length ?? 0) },
 		{ id: "headers", label: "Headers", count: countEnabled(request.headers) },
 		{ id: "body", label: "Body", set: !noBody && request.body.mode !== "none" },
-		{ id: "auth", label: "Auth", set: request.auth.mode !== "inherit" || authOverride != null },
+		{ id: "auth", label: "Auth", set: authSet },
 		{ id: "scripts", label: "Scripts", count: scriptCount },
 		{ id: "tests", label: "Tests", count: enabledAssertionCount(request) },
 		{ id: "settings", label: "Settings" },
@@ -368,7 +153,7 @@ export function RequestBuilder({
 		: !canExecute
 			? "Your role cannot send requests."
 			: blocked
-				? "Fix the authentication problem before sending."
+				? problems.summary
 				: `Send request (${MOD}+Enter)`;
 
 	return (
@@ -419,28 +204,8 @@ export function RequestBuilder({
 			</div>
 
 			<div className="rb__command">
-				<Select
-					aria-label="HTTP method"
-					className="rb__method"
-					data-method={METHODS.includes(request.method) ? request.method : "OTHER"}
-					options={METHODS.map((method) => ({ value: method, label: method }))}
-					value={request.method}
-					onChange={(event) => {
-						const method = event.target.value;
-						onChange({ method, ...(NO_BODY_METHODS.includes(method) && request.body.mode !== "none" ? { body: { mode: "none" } } : {}) });
-					}}
-				/>
-				<input
-					aria-label="Request URL"
-					autoComplete="off"
-					className="input input--code rb__url"
-					data-testid="request-url"
-					placeholder="https://api.example.com/orders/{{order_id}}"
-					spellCheck={false}
-					type="text"
-					value={request.urlTemplate}
-					onChange={(event) => onChange({ urlTemplate: event.target.value })}
-				/>
+				<MethodField request={request} onChange={onChange} />
+				<UrlField request={request} onChange={onChange} onPasteCurl={onPasteCurl} />
 				<Button
 					aria-keyshortcuts={running ? undefined : isMac ? "Meta+Enter" : "Control+Enter"}
 					className="rb__send"
@@ -471,20 +236,38 @@ export function RequestBuilder({
 				</TabList>
 				<div className="rb__panel">
 					<TabPanel value="params">
-						<KeyValueEditor label="Query parameters" rows={request.query} onChange={(query) => onChange({ query })} />
+						<div className="rb__params">
+							<PathVariableRows
+								problems={showEmpty ? problems.path : {}}
+								rows={request.pathVariables ?? []}
+								onChange={(pathVariables) => onChange({ pathVariables })}
+							/>
+							<KeyValueEditor
+								heading={request.pathVariables?.length ? "Query parameters" : null}
+								label="Query parameters"
+								rows={request.query}
+								onChange={(query) => onChange({ query })}
+							/>
+						</div>
 					</TabPanel>
 					<TabPanel value="headers">
 						<KeyValueEditor label="Headers" rows={request.headers} onChange={(headers) => onChange({ headers })} />
 					</TabPanel>
 					<TabPanel value="body">
-						<BodyEditor body={request.body} method={request.method} onChange={(body) => onChange({ body })} />
+						<BodyEditor body={request.body} method={request.method} onRequestChange={onChange} />
 					</TabPanel>
 					<TabPanel value="auth">
 						<AuthEditor
 							auth={request.auth}
 							authOverride={authOverride}
+							canExecute={canExecute}
 							collectionAuth={collectionAuth}
-							onAuthChange={(auth) => onChange({ auth })}
+							context={executionContext}
+							request={request}
+							onAuthChange={(auth) => {
+								if (auth.mode !== request.auth.mode) setShowEmpty(false);
+								onChange({ auth });
+							}}
 							problems={problems}
 							showEmpty={showEmpty}
 							onOverrideChange={onOverrideChange}
@@ -511,17 +294,10 @@ export function RequestBuilder({
 								value={request.settings.timeoutMs}
 								onCommit={(timeoutMs) => onChange({ settings: { ...request.settings, timeoutMs } })}
 							/>
-							<dl className="facts rb__facts">
-								<dt>Draft version</dt>
-								<dd className="num">{draftVersion}</dd>
-								<dt>Collection</dt>
-								<dd>{hasCollection ? "Saved sends freeze the collection revision." : "Not saved to a collection yet."}</dd>
-								<dt>Variables</dt>
-								<dd>
-									Resolve at send time from the active environment and collection defaults. {environmentCount}{" "}
-									{environmentCount === 1 ? "environment is" : "environments are"} available.
-								</dd>
-							</dl>
+							<p className="rb__hint">
+								A send that takes longer stops with a timeout error.
+								{hasCollection ? " The timeout is saved with the request." : ""}
+							</p>
 						</div>
 					</TabPanel>
 				</div>
