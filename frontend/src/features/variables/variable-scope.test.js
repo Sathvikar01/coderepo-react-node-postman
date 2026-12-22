@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildVariableScope, describeVariable, markParts, openReferenceAt, referencesAt, suggestNames } from "./variable-scope.js";
+import { buildVariableScope, describeVariable, isOneReference, markParts, openReferenceAt, referencesAt, suggestNames } from "./variable-scope.js";
 
 const plain = (key, value, enabled = true) => ({ id: key, key, kind: "plain", value, enabled });
 const secret = (key, alias) => ({ id: key, key, kind: "secretRef", alias, enabled: true });
@@ -60,5 +60,10 @@ describe("references in a text", () => {
 		expect(openReferenceAt("a{{ba}}b", 5)).toEqual({ start: 1, end: 7, typed: "ba" });
 		expect(openReferenceAt("{{base}} x", 10)).toBeNull();
 		expect(suggestNames(["base", "database", "id"], "ba")).toEqual(["base", "database"]);
+	});
+
+	test("a masked field shows a lone reference, and nothing that can hold a secret", () => {
+		for (const text of ["{{orders_token}}", " {{ token }} ", "{{", "{{tok", "{{tok}"]) expect(isOneReference(text)).toBe(true);
+		for (const text of ["", null, "abc", "s3cret{{x}}", "{{x}}s3cret", "{{a}}{{b}}", "{x}"]) expect(isOneReference(text)).toBe(false);
 	});
 });

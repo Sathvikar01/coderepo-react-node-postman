@@ -1,4 +1,5 @@
 import { Field, Select } from "../../shared/ui/index.js";
+import { isOneReference } from "../variables/variable-scope.js";
 import { VariableInput } from "../variables/VariableInput.jsx";
 import { grantPatch } from "./request-checks.js";
 import { OAUTH2_GRANTS } from "./request-model.js";
@@ -18,7 +19,7 @@ export function AuthFields({ auth, errorFor = () => null, onChange, secretType =
 	const text = (field, label, { secret = false, optional = false, ...rest } = {}) => (
 		<Field error={errorFor(field)} label={label} optional={optional}>
 			<VariableInput
-				type={secret ? secretType : "text"}
+				type={secret && !isOneReference(auth[field]) ? secretType : "text"}
 				value={auth[field] ?? ""}
 				onChange={(event) => update({ [field]: event.target.value })}
 				{...rest}

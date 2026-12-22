@@ -310,12 +310,56 @@
 	cursor: pointer;
 }
 
+/* Drawn here: the browser default is a neutral gray that does not fit dark. */
 .check__box {
+	display: grid;
+	flex-shrink: 0;
+	place-content: center;
+	appearance: none;
 	width: 16px;
 	height: 16px;
 	margin: 2px 0 0;
-	accent-color: var(--ink);
+	border: 1px solid var(--ink-faint);
+	border-radius: 4px;
+	background: var(--sheet);
 	cursor: pointer;
+	transition:
+		background-color var(--dur-fast) ease,
+		border-color var(--dur-fast) ease;
+}
+
+.check__box::before {
+	width: 10px;
+	height: 10px;
+	background: var(--ink-inverse);
+	clip-path: polygon(14% 47%, 4% 57%, 38% 90%, 97% 24%, 86% 14%, 38% 69%);
+	content: "";
+	transform: scale(0);
+	transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.check__box:hover:not(:disabled) {
+	border-color: var(--ink);
+}
+
+.check__box:checked {
+	border-color: var(--ink);
+	background: var(--ink);
+}
+
+.check__box:checked::before {
+	transform: none;
+}
+
+.check__box:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+@media (forced-colors: active) {
+	.check__box {
+		appearance: auto;
+	}
 }
 
 .check__text {
@@ -355,7 +399,7 @@
 	width: 34px;
 	height: 20px;
 	padding: 0;
-	border: 1px solid var(--rule-strong);
+	border: 1px solid var(--ink-faint);
 	border-radius: var(--radius-round);
 	background: var(--paper-deep);
 	transition: background-color var(--dur-fast) ease;
@@ -368,9 +412,10 @@
 	width: 14px;
 	height: 14px;
 	border-radius: 50%;
-	background: var(--sheet);
-	box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
-	transition: transform var(--dur-base) var(--ease-out);
+	background: var(--ink-faint);
+	transition:
+		transform var(--dur-base) var(--ease-out),
+		background-color var(--dur-fast) ease;
 }
 
 .switch[aria-checked="true"] {
@@ -379,6 +424,7 @@
 }
 
 .switch[aria-checked="true"] .switch__thumb {
+	background: var(--ink-inverse);
 	transform: translateX(14px);
 }
 
@@ -437,7 +483,7 @@
 	display: flex;
 	flex: 1;
 	min-width: 0;
-	gap: var(--space-1);
+	gap: var(--space-2);
 	overflow-x: auto;
 	scrollbar-width: none;
 }
@@ -498,15 +544,23 @@
 	outline-offset: -2px;
 }
 
+/* The count stands in the space between two tabs. A count that comes or goes
+   must not move the tabs after it. */
 .tabs__count {
-	min-width: 18px;
-	padding: 0 5px;
-	border-radius: var(--radius-round);
-	background: var(--neutral-soft);
+	position: absolute;
+	top: 7px;
+	left: calc(100% - var(--space-2) + 2px);
 	color: var(--ink-soft);
-	font-size: 11px;
-	line-height: 16px;
-	text-align: center;
+	font-size: 10.5px;
+	font-weight: var(--weight-semibold, 600);
+	line-height: 12px;
+	pointer-events: none;
+}
+
+.tabs__tab > .spinner {
+	position: absolute;
+	top: 12px;
+	left: calc(100% - var(--space-2) + 3px);
 }
 
 .tabs__panel {

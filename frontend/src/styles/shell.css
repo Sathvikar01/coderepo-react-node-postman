@@ -532,12 +532,18 @@
 	white-space: nowrap;
 }
 
+/* On the corner of the close button, so that the first edit does not make the
+   tab wider and move the buttons after it. */
 .tabstrip__dirty {
+	position: absolute;
+	top: calc(50% - 12px);
+	right: 3px;
+	z-index: 1;
 	width: 7px;
 	height: 7px;
-	flex-shrink: 0;
 	border-radius: 50%;
 	background: var(--warn);
+	pointer-events: none;
 }
 
 .tabstrip__close {

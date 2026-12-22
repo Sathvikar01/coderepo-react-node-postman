@@ -14,6 +14,9 @@ export function referencesIn(text) {
 	return [...String(text ?? "").matchAll(REFERENCE)].map((match) => ({ name: match[1], start: match.index, end: match.index + match[0].length }));
 }
 
+/** True for `{{name}}` alone, also while it is typed. A name is not a secret, so a masked field can show it. */
+export const isOneReference = (text) => /^\s*\{\{[^{}]*\}{0,2}\s*$/.test(text ?? "");
+
 /** The references that the caret or the selection touches. */
 export function referencesAt(text, start, end = start) {
 	return referencesIn(text).filter((reference) => reference.start < Math.max(end, start + 1) && reference.end > start - (start === end ? 1 : 0));

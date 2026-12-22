@@ -30,6 +30,15 @@
 	overflow-y: auto;
 }
 
+/* The scroll bar has its own place in the right padding, so Send does not move
+   when a longer section opens. */
+@media (min-width: 768px) and (min-height: 561px) {
+	.trace__stage--request .trace__content {
+		scrollbar-gutter: stable;
+		padding-right: calc(var(--space-4) - var(--scrollbar-w, 0px));
+	}
+}
+
 /* The split follows the content until the user drags it. The change is a slide, not a jump. */
 .trace:not([data-resizing]) .trace__stage--request {
 	transition: flex-basis var(--dur-base) var(--ease-out);
