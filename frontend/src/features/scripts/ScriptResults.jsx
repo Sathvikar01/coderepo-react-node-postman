@@ -1,77 +1,116 @@
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
+import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
+import { Badge, CodeBlock } from "../../shared/ui/index.js";
 import { phaseSummary, scriptConsoleEntries, scriptCounts, scriptTests, testDiagnostics, testStatusTone } from "./script-results.js";
 
 const PHASES = [
-	["Pre-request", "preRequest"],
-	["Tests", "postResponse"],
+	["Pre-request script", "preRequest"],
+	["Post-response script", "postResponse"],
 ];
-
-const TEST_ICONS = { passed: "check_circle", failed: "cancel", error: "error" };
+const PHASE_TONES = { success: "ok", danger: "fail", warning: "warn", unknown: "neutral" };
+const TEST_ICONS = { passed: CheckCircle2, failed: XCircle, error: AlertTriangle };
+const TEST_LABELS = { passed: "Passed", failed: "Failed", error: "Error" };
+const show = (value) => (value === null || value === undefined ? "—" : typeof value === "string" ? value : JSON.stringify(value));
 
 function PhaseRow({ label, phase }) {
 	const summary = phaseSummary(phase);
 	return (
-		<div className="script-phase">
-			<div className="script-phase-header">
-				<span>{label}</span>
-				<span className={`status-pill ${summary.tone}`}>{summary.label}</span>
+		<li className="sres__phase">
+			<span className="sres__phase-name">{label}</span>
+			<Badge tone={PHASE_TONES[summary.tone] ?? "neutral"}>{summary.label.replace(/ · /g, ", ")}</Badge>
+			{phase?.error && (
+				<p className="sres__error">
+					<code className="code">{phase.error.code}</code> {phase.error.message}
+				</p>
+			)}
+		</li>
+	);
+}
+
+function TestRow({ test }) {
+	const tone = testStatusTone(test.status);
+	const Icon = TEST_ICONS[tone];
+	const diagnostics = testDiagnostics(test);
+	const hasValues = Boolean(diagnostics) && (diagnostics.expected !== null || diagnostics.actual !== null);
+	return (
+		<li className={`sres__test sres__test--${tone}`}>
+			<Icon aria-hidden="true" className="sres__icon" size={16} strokeWidth={1.75} />
+			<div className="sres__test-main">
+				<p className="sres__test-name">
+					<span className="sr-only">{TEST_LABELS[tone]}: </span>
+					{test.name}
+				</p>
+				{test.message && <p className="sres__test-message">{test.message}</p>}
+				{(hasValues || test.kind) && (
+					<dl className="sres__values">
+						{test.kind && (
+							<>
+								<dt>Check</dt>
+								<dd>
+									{test.kind}
+									{test.path && <code className="code sres__path">{test.path}</code>}
+								</dd>
+							</>
+						)}
+						{hasValues && (
+							<>
+								<dt>Expected</dt>
+								<dd>
+									<code className="code">{show(diagnostics.expected)}</code>
+								</dd>
+								<dt>Actual</dt>
+								<dd>
+									<code className="code">{show(diagnostics.actual)}</code>
+								</dd>
+							</>
+						)}
+					</dl>
+				)}
 			</div>
-			{phase?.error && <span className="field-hint">{`${phase.error.code}: ${phase.error.message}`}</span>}
-		</div>
+		</li>
 	);
 }
 
 export function ScriptResults({ results }) {
-	if (!results) return <p className="field-hint">This request has no pre-request or test scripts.</p>;
+	if (!results) return <p className="sres__none">This request has no scripts or assertions.</p>;
 	const counts = scriptCounts(results);
 	const tests = scriptTests(results);
 	const consoleEntries = scriptConsoleEntries(results);
+	const consoleText = consoleEntries.map((entry) => `[${entry.phase}/${entry.level}] ${entry.message}`).join("\n");
 	return (
-		<div className="script-results">
-			<div className="script-summary">
-				<span className="status-pill success">{counts.passed} passed</span>
-				<span className="status-pill danger">{counts.failed} failed</span>
-				<span className="status-pill warning">{counts.errors} error{counts.errors === 1 ? "" : "s"}</span>
-			</div>
-			{PHASES.map(([label, key]) => (
-				<PhaseRow key={key} label={label} phase={results[key] ?? null} />
-			))}
+		<div className="sres">
+			<p className="sres__summary" role="status">
+				<Badge tone={counts.passed ? "ok" : "neutral"}>
+					<span className="num">{counts.passed}</span> passed
+				</Badge>
+				<Badge tone={counts.failed ? "fail" : "neutral"}>
+					<span className="num">{counts.failed}</span> failed
+				</Badge>
+				<Badge tone={counts.errors ? "warn" : "neutral"}>
+					<span className="num">{counts.errors}</span> {counts.errors === 1 ? "error" : "errors"}
+				</Badge>
+			</p>
 			{tests.length > 0 && (
-				<ul className="script-test-list">
-					{tests.map((test, index) => {
-						const tone = testStatusTone(test.status);
-						const diagnostics = testDiagnostics(test);
-						return (
-							<li key={`${test.name}-${index}`}>
-								<MaterialIcon size={16}>{TEST_ICONS[tone]}</MaterialIcon>
-								<span className={`script-test-name ${tone}`}>{test.name}</span>
-								{test.message && <span className="field-hint">{test.message}</span>}
-								{diagnostics && (
-									<span className="script-test-diagnostics">
-										{diagnostics.location && <span className="field-hint">{diagnostics.location}</span>}
-										<span className="field-hint">
-											expected <code>{diagnostics.expected ?? "\u2014"}</code>
-										</span>
-										<span className="field-hint">
-											actual <code>{diagnostics.actual ?? "\u2014"}</code>
-										</span>
-									</span>
-								)}
-							</li>
-						);
-					})}
-				</ul>
+				<section className="sres__section">
+					<h3 className="sres__heading">Results</h3>
+					<ul className="sres__tests">
+						{tests.map((test, index) => (
+							<TestRow key={`${test.name}-${index}`} test={test} />
+						))}
+					</ul>
+				</section>
 			)}
+			<section className="sres__section">
+				<h3 className="sres__heading">Scripts</h3>
+				<ul className="sres__phases">
+					{PHASES.map(([label, key]) => (
+						<PhaseRow key={key} label={label} phase={results[key] ?? null} />
+					))}
+				</ul>
+			</section>
 			{consoleEntries.length > 0 && (
-				<div className="script-phase">
-					<div className="script-phase-header">
-						<span>Console</span>
-						<span className="field-hint">{consoleEntries.length} entr{consoleEntries.length === 1 ? "y" : "ies"}</span>
-					</div>
-					<pre className="script-console">
-						{consoleEntries.map((entry, index) => `[${entry.phase}/${entry.level}] ${entry.message}`).join("\n")}
-					</pre>
-				</div>
+				<CodeBlock copyText={consoleText} label={`Console (${consoleEntries.length})`} maxHeight="240px">
+					{consoleText}
+				</CodeBlock>
 			)}
 		</div>
 	);

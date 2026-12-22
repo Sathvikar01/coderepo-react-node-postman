@@ -1,18 +1,32 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { reviewsApi } from "./reviews.api.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ClipboardCheck, Plus, RefreshCw, RotateCcw } from "lucide-react";
+import {
+	Badge,
+	Button,
+	EmptyState,
+	Field,
+	IconButton,
+	Notice,
+	SegmentedControl,
+	Select,
+	Skeleton,
+	TextArea,
+	TextInput,
+	Verdict,
+} from "../../shared/ui/index.js";
+import { formatTimestamp, relativeTime } from "../../shared/utils/format.js";
 import { workspaceApi } from "../workspaces/workspace.api.js";
-import "./reviews.css";
+import { reviewsApi } from "./reviews.api.js";
 
-// Phase 50 — Reviews / Needs Attention surface.
+// Reviews: findings that need a human decision.
 //
-// One workspace surface, not a project-management dashboard. It lists review
-// rows (id, finding, technical state, assignee, reviewer, decision, freshness,
-// updated time) and opens a detail view with four sections:
-// Finding | Evidence | Discussion | Decision.
+// The panel lives in the left navigator, so it works as list → detail: the
+// detail replaces the list and has a back button.
 //
-// Technical truth separation is rendered, not just documented: every decision
-// control shows BOTH the frozen technical state and the human decision, and a
-// waiver is labelled as a waiver — never as VERIFIED.
+// Technical truth stays separate from the human decision. The technical state,
+// the decision and the freshness are three backend fields, shown as three
+// stamps exactly as the backend states them. A waiver is labelled as a waiver
+// and never reads as VERIFIED. The UI never computes a state of its own.
 
 const FINDING_TYPES = [
 	"contract_breaking",
@@ -26,22 +40,54 @@ const FINDING_TYPES = [
 	"why_evidence",
 ];
 
+const FILTERS = [
+	{ value: "all", label: "All" },
+	{ value: "open", label: "Open" },
+	{ value: "mine", label: "Mine" },
+];
+
+// Evidence identities that tell a reader what the review is about, in order.
+const EVIDENCE_SUMMARY_KEYS = ["proofId", "technicalState", "snapshotId", "contractVersion", "rehearsalRunId", "targetEnvironmentId"];
+
+const unwrap = (value, fallback) => value?.data ?? value ?? fallback;
+const sameId = (left, right) => String(left ?? "") === String(right ?? "");
+
 function shortId(id) {
 	const value = String(id ?? "");
 	return value.length > 8 ? `…${value.slice(-6)}` : value || "—";
 }
 
-function formatTime(value) {
-	try {
-		return new Date(value).toLocaleString();
-	} catch {
-		return String(value ?? "—");
-	}
+function sentenceCase(value) {
+	const text = String(value ?? "").replaceAll("_", " ");
+	return text ? text[0].toUpperCase() + text.slice(1).toLowerCase() : "";
 }
 
-function memberLabel(member) {
-	if (!member) return "Nobody";
-	return `${shortId(member.profileId)} · ${member.role}`;
+/** "snapshotFingerprint" → "Snapshot fingerprint" */
+function fieldLabel(key) {
+	return sentenceCase(String(key).replace(/([a-z])([A-Z])/g, "$1 $2"));
+}
+
+function evidenceValue(value) {
+	if (Array.isArray(value)) return value.length ? value.join(", ") : "—";
+	return value == null || value === "" ? "—" : String(value);
+}
+
+function memberName(members, profileId) {
+	if (!profileId) return "Nobody";
+	const member = members.find((item) => sameId(item.profileId, profileId));
+	if (!member) return shortId(profileId);
+	const name = member.name ?? shortId(member.profileId);
+	return member.isSelf ? `${name} (you)` : name;
+}
+
+function memberOptions(members) {
+	return [
+		{ value: "", label: "Nobody" },
+		...members.map((member) => ({
+			value: String(member.profileId),
+			label: `${member.name ?? shortId(member.profileId)}, ${sentenceCase(member.role)}`,
+		})),
+	];
 }
 
 export function ReviewsPanel({ workspaceId, profileId, role, onToast, liveTick, promotionSeed, onPromotionConsumed }) {
@@ -49,23 +95,42 @@ export function ReviewsPanel({ workspaceId, profileId, role, onToast, liveTick, 
 	const [members, setMembers] = useState([]);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
+	const [filter, setFilter] = useState("all");
 	const [selectedId, setSelectedId] = useState(null);
-	const [showPromote, setShowPromote] = useState(false);
+	const [lastOpenedId, setLastOpenedId] = useState(null);
+	const [promoting, setPromoting] = useState(false);
+	const loadedOnce = useRef(false);
+	// Only the newest load may apply its result; an older, slower load must not
+	// overwrite it (for example, a list from before a workspace switch).
+	const loadSeq = useRef(0);
 
 	const canMutate = role === "OWNER" || role === "EDITOR";
 
+	// A different workspace has a different review list: close any open detail.
+	useEffect(() => {
+		setSelectedId(null);
+		setLastOpenedId(null);
+	}, [workspaceId]);
+
 	const reload = useCallback(async () => {
 		if (!workspaceId) return;
-		setLoading(true);
+		const seq = ++loadSeq.current;
+		// Background refreshes keep the list in place; only the first load shows a skeleton.
+		if (!loadedOnce.current) setLoading(true);
 		setError("");
 		try {
 			const [list, workspace] = await Promise.all([reviewsApi.list(), workspaceApi.get(workspaceId)]);
-			setReviews(list?.data ?? list ?? []);
+			if (seq !== loadSeq.current) return;
+			const items = unwrap(list, []);
+			setReviews(items);
 			setMembers(workspace?.data?.members ?? workspace?.members ?? []);
+			// The open detail follows the loaded list: close it when its review is gone.
+			setSelectedId((current) => (current && !(Array.isArray(items) && items.some((item) => sameId(item._id, current))) ? null : current));
+			loadedOnce.current = true;
 		} catch (loadError) {
-			setError(loadError.message);
+			if (seq === loadSeq.current) setError(loadError.message);
 		} finally {
-			setLoading(false);
+			if (seq === loadSeq.current) setLoading(false);
 		}
 	}, [workspaceId]);
 
@@ -73,10 +138,11 @@ export function ReviewsPanel({ workspaceId, profileId, role, onToast, liveTick, 
 		reload();
 	}, [reload, liveTick]);
 
+	// A promotion handed over from an evidence view opens the form at once.
 	useEffect(() => {
 		if (!promotionSeed) return;
 		setSelectedId(null);
-		setShowPromote(true);
+		setPromoting(true);
 	}, [promotionSeed]);
 
 	const summary = useMemo(() => {
@@ -84,420 +150,658 @@ export function ReviewsPanel({ workspaceId, profileId, role, onToast, liveTick, 
 		return {
 			breaking: open.filter((item) => item.technicalState === "BREAKING").length,
 			blocked: open.filter((item) => item.technicalState === "BLOCKED").length,
-			mine: open.filter((item) => String(item.assigneeProfileId) === String(profileId)).length,
+			mine: open.filter((item) => sameId(item.assigneeProfileId, profileId)).length,
 		};
 	}, [reviews, profileId]);
 
-	const selected = reviews.find((item) => String(item._id) === String(selectedId)) ?? null;
+	const visible = useMemo(() => {
+		if (filter === "open") return reviews.filter((item) => item.status !== "CLOSED");
+		if (filter === "mine") return reviews.filter((item) => item.status !== "CLOSED" && sameId(item.assigneeProfileId, profileId));
+		return reviews;
+	}, [reviews, filter, profileId]);
 
-	return (
-		<div className="sidebar-panel reviews-panel">
-			<div className="sidebar-section-label">
-				<span>Needs attention</span>
-				{canMutate && (
-					<button
-						className="link-button"
-						type="button"
-						onClick={() => {
-							onPromotionConsumed?.();
-							setShowPromote(true);
-						}}
-					>
-						Promote to review
-					</button>
-				)}
-			</div>
-			<p className="reviews-summary" role="status">
-				{summary.breaking} breaking · {summary.blocked} blocked · {summary.mine} assigned to you
-			</p>
-			{loading ? (
-				<p className="reviews-empty">Loading reviews…</p>
-			) : error ? (
-				<p className="reviews-error" role="alert">
-					{error}
-				</p>
-			) : reviews.length === 0 ? (
-				<p className="reviews-empty">No reviews yet. Promote a breaking contract, blocked verification, or failed rehearsal to start one.</p>
-			) : (
-				<ul className="reviews-list">
-					{reviews.map((item) => (
-						<li key={item._id}>
-							<button
-								className={`reviews-row${String(item._id) === String(selectedId) ? " selected" : ""}`}
-								type="button"
-								onClick={() => setSelectedId(item._id)}
-							>
-								<span className="reviews-row-id">{item.displayId}</span>
-								<span className="reviews-row-title">{item.title}</span>
-								<span className="reviews-row-meta">
-									<span className={`pill technical ${String(item.technicalState).toLowerCase()}`}>{item.technicalState}</span>
-									<span className={`pill decision ${String(item.decision).toLowerCase()}`}>{item.decision}</span>
-									<span className={`pill freshness ${String(item.freshness).toLowerCase()}`}>{item.freshness}</span>
-								</span>
-								<span className="reviews-row-sub">
-									{item.findingType} · {memberLabel(members.find((m) => String(m.profileId) === String(item.assigneeProfileId)))} ·{" "}
-									{formatTime(item.updatedAt)}
-								</span>
-							</button>
-						</li>
-					))}
-				</ul>
-			)}
-			{selected && (
-				<ReviewDetail
-					key={selected._id}
-					members={members}
-					profileId={profileId}
-					review={selected}
-					role={role}
-					onBack={() => setSelectedId(null)}
-					onChanged={reload}
-					onToast={onToast}
-				/>
-			)}
-			{showPromote && (
+	const openReview = (id) => {
+		setSelectedId(id);
+		setLastOpenedId(id);
+	};
+
+	const closePromotion = () => {
+		setPromoting(false);
+		onPromotionConsumed?.();
+	};
+
+	if (promoting) {
+		return (
+			<div className="navpanel reviews">
 				<PromoteForm
 					key={promotionSeed?.id ?? "manual"}
 					members={members}
 					seed={promotionSeed}
-					onClose={() => {
-						setShowPromote(false);
-						onPromotionConsumed?.();
-					}}
+					onClose={closePromotion}
 					onCreated={(created) => {
-						setShowPromote(false);
-						onPromotionConsumed?.();
-						setSelectedId(created._id);
+						closePromotion();
+						if (created?._id) openReview(created._id);
 						reload();
 					}}
 					onToast={onToast}
 				/>
+			</div>
+		);
+	}
+
+	if (selectedId) {
+		const selected = reviews.find((item) => sameId(item._id, selectedId)) ?? null;
+		return (
+			<div className="navpanel reviews">
+				<ReviewDetail
+					key={selectedId}
+					liveTick={liveTick}
+					members={members}
+					profileId={profileId}
+					review={selected}
+					reviewId={selectedId}
+					role={role}
+					onBack={() => setSelectedId(null)}
+					onChanged={reload}
+					onOpenReview={openReview}
+					onToast={onToast}
+				/>
+			</div>
+		);
+	}
+
+	return (
+		<div className="navpanel reviews">
+			<header className="navpanel__header">
+				<h2 className="navpanel__title">Reviews</h2>
+				<div className="navpanel__actions">
+					<IconButton icon={RefreshCw} label="Refresh reviews" size="sm" onClick={reload} />
+					{canMutate && (
+						<IconButton
+							icon={Plus}
+							label="Promote to review"
+							size="sm"
+							onClick={() => {
+								onPromotionConsumed?.();
+								setPromoting(true);
+							}}
+						/>
+					)}
+				</div>
+			</header>
+
+			{!loading && !error && reviews.length > 0 && (
+				<div className="navpanel__tools reviews__tools">
+					<p className="reviews__summary" role="status">
+						<span>
+							<span className="num">{summary.breaking}</span> breaking
+						</span>
+						<span>
+							<span className="num">{summary.blocked}</span> blocked
+						</span>
+						<span>
+							<span className="num">{summary.mine}</span> assigned to you
+						</span>
+					</p>
+					<SegmentedControl label="Show reviews" options={FILTERS} size="sm" value={filter} onChange={setFilter} />
+				</div>
 			)}
+
+			<div className="navpanel__body">
+				{loading ? (
+					<Skeleton label="Loading reviews" lines={4} />
+				) : error ? (
+					<Notice
+						action={
+							<Button icon={RotateCcw} size="sm" onClick={reload}>
+								Try again
+							</Button>
+						}
+						title="Reviews could not be loaded"
+						tone="fail"
+					>
+						{error}
+					</Notice>
+				) : reviews.length === 0 ? (
+					<EmptyState
+						action={
+							canMutate ? (
+								<Button icon={Plus} size="sm" onClick={() => setPromoting(true)}>
+									Promote to review
+								</Button>
+							) : null
+						}
+						icon={ClipboardCheck}
+						size="sm"
+						title="No reviews yet"
+					>
+						Promote a breaking contract, a blocked verification or a failed rehearsal to start one.
+					</EmptyState>
+				) : visible.length === 0 ? (
+					<EmptyState size="sm" title={filter === "mine" ? "Nothing assigned to you" : "No open reviews"}>
+						Choose All to see every review.
+					</EmptyState>
+				) : (
+					<ul aria-label="Reviews" className="reviews__list">
+						{visible.map((item) => (
+							<li key={item._id}>
+								<ReviewRow
+									current={sameId(item._id, lastOpenedId)}
+									item={item}
+									members={members}
+									onOpen={() => openReview(item._id)}
+								/>
+							</li>
+						))}
+					</ul>
+				)}
+			</div>
 		</div>
 	);
 }
 
-function ReviewDetail({ members, onBack, onChanged, onToast, profileId, review, role }) {
+function ReviewRow({ current, item, members, onOpen }) {
+	const closed = item.status === "CLOSED";
+	return (
+		<button aria-current={current ? "true" : undefined} className="reviews__row" data-closed={closed || undefined} type="button" onClick={onOpen}>
+			<span className="reviews__row-title">{item.title}</span>
+			<span className="reviews__row-states">
+				<Verdict size="sm" state={item.technicalState} />
+				{item.decision && item.decision !== "NONE" && <Verdict size="sm" state={item.decision} />}
+				{item.freshness === "STALE" && <Verdict size="sm" state="STALE" />}
+				{closed && <Badge>Closed</Badge>}
+			</span>
+			<span className="reviews__row-meta">
+				<span className="reviews__id">{item.displayId}</span>
+				<span className="reviews__row-author">{memberName(members, item.createdByProfileId)}</span>
+				{item.findingType && <span>{sentenceCase(item.findingType)}</span>}
+				<span className="reviews__row-author">
+					{item.assigneeProfileId ? `Assigned to ${memberName(members, item.assigneeProfileId)}` : "Unassigned"}
+				</span>
+				<time className="reviews__row-time" dateTime={item.updatedAt} title={formatTimestamp(item.updatedAt)}>
+					{relativeTime(item.updatedAt)}
+				</time>
+			</span>
+		</button>
+	);
+}
+
+/* ---------- Detail ---------- */
+
+function ReviewDetail({ liveTick, members, onBack, onChanged, onOpenReview, onToast, profileId, review, reviewId, role }) {
 	const [detail, setDetail] = useState(review);
 	const [comments, setComments] = useState([]);
 	const [audit, setAudit] = useState([]);
+	const [loadError, setLoadError] = useState("");
 	const [busy, setBusy] = useState(false);
-	const [commentBody, setCommentBody] = useState("");
-	const [mentionId, setMentionId] = useState("");
-	const [waiveReason, setWaiveReason] = useState("");
-	const [changeReason, setChangeReason] = useState("");
-	const [currentProofArtifact, setCurrentProofArtifact] = useState("");
+	const toastRef = useRef(onToast);
+	toastRef.current = onToast;
 
 	const reloadDetail = useCallback(async () => {
 		try {
-			const [fresh, thread, trail] = await Promise.all([
-				reviewsApi.get(review._id),
-				reviewsApi.comments(review._id),
-				reviewsApi.audit(review._id),
-			]);
-			setDetail(fresh?.data ?? fresh);
-			setComments(thread?.data ?? thread ?? []);
-			setAudit(trail?.data ?? trail ?? []);
-			onChanged();
-		} catch (loadError) {
-			onToast?.(loadError.message, "error");
+			const [fresh, thread, trail] = await Promise.all([reviewsApi.get(reviewId), reviewsApi.comments(reviewId), reviewsApi.audit(reviewId)]);
+			setDetail(unwrap(fresh, null));
+			setComments(unwrap(thread, []));
+			setAudit(unwrap(trail, []));
+			setLoadError("");
+		} catch (error) {
+			setLoadError(error.message);
 		}
-	}, [review._id, onChanged, onToast]);
+	}, [reviewId]);
 
 	useEffect(() => {
 		reloadDetail();
-	}, [reloadDetail]);
+	}, [reloadDetail, liveTick]);
 
-	async function run(label, operation) {
+	/** Run one mutation, then refresh the detail and the list. Returns true on success. */
+	async function run(successMessage, operation) {
 		setBusy(true);
 		try {
 			await operation();
 			await reloadDetail();
-			if (label) onToast?.(label, "success");
-		} catch (operationError) {
-			onToast?.(operationError.message, "error");
+			onChanged();
+			if (successMessage) toastRef.current?.(successMessage, "success");
+			return true;
+		} catch (error) {
+			toastRef.current?.(error.message, "error");
+			return false;
 		} finally {
 			setBusy(false);
 		}
 	}
 
+	const header = (
+		<header className="navpanel__header reviews__detail-head">
+			<IconButton icon={ArrowLeft} label="Back to all reviews" size="sm" onClick={onBack} />
+			<h2 className="navpanel__title reviews__id">{detail?.displayId ?? "Review"}</h2>
+		</header>
+	);
+
+	if (!detail) {
+		return (
+			<>
+				{header}
+				<div className="navpanel__body">
+					{loadError ? (
+						<Notice
+							action={
+								<Button icon={RotateCcw} size="sm" onClick={reloadDetail}>
+									Try again
+								</Button>
+							}
+							title="This review could not be loaded"
+							tone="fail"
+						>
+							{loadError}
+						</Notice>
+					) : (
+						<Skeleton label="Loading review" lines={6} />
+					)}
+				</div>
+			</>
+		);
+	}
+
 	const isOwner = role === "OWNER";
 	const isEditor = role === "EDITOR";
-	const isAssignee = String(detail.assigneeProfileId ?? "") === String(profileId ?? "");
-	const isReviewer = String(detail.reviewerProfileId ?? "") === String(profileId ?? "");
+	const isViewer = role === "VIEWER";
+	const isAssignee = sameId(detail.assigneeProfileId, profileId);
+	const isReviewer = sameId(detail.reviewerProfileId, profileId);
 	const decisionable = detail.freshness !== "STALE" && detail.status !== "CLOSED";
 	const canDecide = decisionable && (isOwner || (isEditor && isReviewer));
-	const assignee = members.find((m) => String(m.profileId) === String(detail.assigneeProfileId));
-	const reviewer = members.find((m) => String(m.profileId) === String(detail.reviewerProfileId));
 
 	return (
-		<div className="review-detail" role="dialog" aria-label={`Review ${detail.displayId}`}>
-			<button className="link-button" type="button" onClick={onBack}>
-				← All reviews
-			</button>
-			<h3>
-				{detail.displayId} · {detail.title}
-			</h3>
-
-			<section aria-label="Finding">
-				<h4>Finding</h4>
-				<p>{detail.findingSummary}</p>
-				<p className="truth-line">
-					Technical state: <strong>{detail.technicalState}</strong> · Human decision: <strong>{detail.decision}</strong>
-					{detail.freshness === "STALE" && (
-						<span className="pill freshness stale"> STALE{(detail.staleChangedFields ?? []).length > 0 ? ` (${detail.staleChangedFields.join(", ")})` : ""}</span>
-					)}
-				</p>
-			</section>
-
-			<section aria-label="Evidence">
-				<h4>Evidence (frozen)</h4>
-				<dl className="evidence-list">
-					{Object.entries(detail.evidence ?? {}).map(([key, value]) => (
-						<div key={key}>
-							<dt>{key}</dt>
-							<dd>{Array.isArray(value) ? value.join(", ") : String(value ?? "—")}</dd>
+		<>
+			{header}
+			<div aria-label={`Review ${detail.displayId}`} className="navpanel__body reviews__detail" role="region">
+				<section className="reviews__section">
+					<h3 className="reviews__title">{detail.title}</h3>
+					<p className="reviews__muted">{sentenceCase(detail.findingType)}</p>
+					<div className="reviews__stamps">
+						<StateLine label="Technical state" state={detail.technicalState} />
+						<StateLine label="Decision" state={detail.decision} />
+						<StateLine label="Freshness" state={detail.freshness} />
+						<div className="reviews__state">
+							<span className="reviews__state-label">Status</span>
+							<span>{sentenceCase(detail.status)}</span>
 						</div>
-					))}
-				</dl>
-				<p className="fingerprint-line">Evidence fingerprint: {shortId(detail.evidenceFingerprint)}</p>
-			</section>
-
-			<section aria-label="Discussion">
-				<h4>Discussion</h4>
-				<ul className="review-comments">
-					{comments.map((comment) => (
-						<li key={comment._id}>
-							<span className="comment-author">{shortId(comment.authorProfileId)}</span>{" "}
-							<span className="comment-time">{formatTime(comment.createdAt)}</span>
-							<p>{comment.body}</p>
-							{(comment.mentions ?? []).length > 0 && <p className="comment-mentions">Mentioned: {comment.mentions.map(shortId).join(", ")}</p>}
-						</li>
-					))}
-				</ul>
-				{role !== "VIEWER" && (
-					<div className="comment-form">
-						<label>
-							Comment
-							<textarea value={commentBody} onChange={(event) => setCommentBody(event.target.value)} rows={3} maxLength={2000} />
-						</label>
-						<label>
-							Mention a member
-							<select value={mentionId} onChange={(event) => setMentionId(event.target.value)}>
-								<option value="">Nobody</option>
-								{members.map((member) => (
-									<option key={member.profileId} value={member.profileId}>
-										{memberLabel(member)}
-									</option>
-								))}
-							</select>
-						</label>
-						<button
-							disabled={busy || !commentBody.trim()}
-							type="button"
-							onClick={() => run("Comment added.", () => reviewsApi.addComment(detail._id, commentBody.trim(), mentionId ? [mentionId] : []).then(() => {
-								setCommentBody("");
-								setMentionId("");
-							}))}
-						>
-							Add comment
-						</button>
 					</div>
-				)}
-			</section>
+					{detail.freshness === "STALE" && (detail.staleChangedFields ?? []).length > 0 && (
+						<p className="reviews__muted">Changed since review: {detail.staleChangedFields.map(fieldLabel).join(", ")}</p>
+					)}
+					{loadError && (
+						<Notice tone="warn" title="Showing the last loaded version">
+							{loadError}
+						</Notice>
+					)}
+				</section>
 
-			<section aria-label="Decision">
-				<h4>Decision</h4>
-				{!decisionable && (
-					<p className="reviews-error" role="note">
-						{detail.freshness === "STALE"
-							? "This review is stale. Create a re-review from current evidence before recording a new decision."
-							: "This review is closed. Reopen it before recording a new decision."}
-					</p>
+				{isViewer && (
+					<Notice tone="neutral">You have view access. Ask an owner or editor to comment or decide.</Notice>
 				)}
-				<p>
-					Assignee: {memberLabel(assignee)} · Reviewer: {memberLabel(reviewer)} · Status: {detail.status}
-				</p>
-				<div className="decision-assignment-controls">
-					{isOwner ? (
-						<>
-							<label>
-								Assignee
-								<select
-									disabled={busy}
-									value={detail.assigneeProfileId ?? ""}
-									onChange={(event) =>
-										run("Assignee updated.", () =>
-											reviewsApi.assign(detail._id, detail.revision, event.target.value || null),
-										)
-									}
-								>
-									<option value="">Nobody</option>
-									{members.map((member) => (
-										<option key={member.profileId} value={member.profileId}>
-											{memberLabel(member)}
-										</option>
-									))}
-								</select>
-							</label>
-							<label>
-								Reviewer
-								<select
-									disabled={busy}
-									value={detail.reviewerProfileId ?? ""}
-									onChange={(event) =>
-										run("Reviewer updated.", () =>
-											reviewsApi.setReviewer(detail._id, detail.revision, event.target.value || null),
-										)
-									}
-								>
-									<option value="">Nobody</option>
-									{members.map((member) => (
-										<option key={member.profileId} value={member.profileId}>
-											{memberLabel(member)}
-										</option>
-									))}
-								</select>
-							</label>
-						</>
-					) : isEditor ? (
-						<>
-							{!isAssignee && (
-								<button
-									disabled={busy}
-									type="button"
-									onClick={() => run("Assigned to you.", () => reviewsApi.assign(detail._id, detail.revision, profileId))}
-								>
-									Assign to me
-								</button>
-							)}
-							{!isReviewer && (
-								<button
-									disabled={busy}
-									type="button"
-									onClick={() => run("You are now the reviewer.", () => reviewsApi.setReviewer(detail._id, detail.revision, profileId))}
-								>
-									Review this
-								</button>
-							)}
-						</>
-					) : null}
-				</div>
+
+				<section aria-labelledby="reviews-finding" className="reviews__section">
+					<h3 className="reviews__h3" id="reviews-finding">
+						Finding
+					</h3>
+					<p className="reviews__prose">{detail.findingSummary}</p>
+				</section>
+
+				<EvidenceSummary detail={detail} />
+
 				{detail.decision === "WAIVED" && detail.waiver && (
-					<p className="waiver-box" role="note">
-						Waived by {shortId(detail.waiver.authorProfileId)} at {formatTime(detail.waiver.waivedAt)} — technical state remains{" "}
+					<Notice role="note" title="Waived, not verified" tone="warn">
+						Waived by {memberName(members, detail.waiver.authorProfileId)} on {formatTimestamp(detail.waiver.waivedAt)}. The technical state remains{" "}
 						<strong>{detail.waiver.technicalState}</strong>. Reason: {detail.waiver.reason}
-					</p>
+					</Notice>
 				)}
-				<div className="decision-actions">
-					{isOwner && detail.status === "OPEN" && (
-						<button disabled={busy} type="button" onClick={() => run("Review started.", () => reviewsApi.setStatus(detail._id, detail.revision, "IN_REVIEW"))}>
-							Start review
-						</button>
-					)}
-					{canDecide && (
-						<button disabled={busy} type="button" onClick={() => run("Approved. Technical state unchanged.", () => reviewsApi.decide(detail._id, detail.revision, "APPROVED"))}>
-							Approve
-						</button>
-					)}
-					{canDecide && (
-						<div className="decision-reason-row">
-							<input
-								aria-label="Change request reason"
-								maxLength={500}
-								placeholder="Reason (optional)"
-								value={changeReason}
-								onChange={(event) => setChangeReason(event.target.value)}
-							/>
-							<button
-								disabled={busy}
-								type="button"
-								onClick={() => run("Changes requested.", () => reviewsApi.decide(detail._id, detail.revision, "CHANGES_REQUESTED", changeReason || undefined).then(() => setChangeReason("")))}
-							>
-								Request changes
-							</button>
-						</div>
-					)}
-					{isOwner && decisionable && (
-						<div className="decision-reason-row">
-							<input
-								aria-label="Waiver reason"
-								maxLength={500}
-								placeholder="Waiver reason (required)"
-								value={waiveReason}
-								onChange={(event) => setWaiveReason(event.target.value)}
-							/>
-							<button
-								disabled={busy || !waiveReason.trim()}
-								type="button"
-								onClick={() => run("Waived. Technical state unchanged.", () => reviewsApi.waive(detail._id, detail.revision, waiveReason.trim()).then(() => setWaiveReason("")))}
-							>
-								Waive
-							</button>
-						</div>
-					)}
-					{isOwner && detail.status !== "CLOSED" && (
-						<button disabled={busy} type="button" onClick={() => run("Review closed.", () => reviewsApi.close(detail._id, detail.revision))}>
-							Resolve
-						</button>
-					)}
-					{role !== "VIEWER" && (
-						<label className="current-proof-field">
-						Current Verification Proof
-						<textarea
-							value={currentProofArtifact}
-							onChange={(event) => setCurrentProofArtifact(event.target.value)}
-							rows={3}
-							placeholder="Optional for freshness; required to create a re-review from current stateless evidence."
-						/>
-						</label>
-					)}
-					{role !== "VIEWER" && (
-						<button
-							disabled={busy}
-							type="button"
-							onClick={() =>
-								run("Freshness rechecked.", () =>
-									reviewsApi.refresh(detail._id, currentProofArtifact.trim() || null),
-								)
-							}
-						>
-							Recheck freshness
-						</button>
-					)}
-					{isOwner && (
-						<button
-							disabled={busy || !currentProofArtifact.trim()}
-							type="button"
-							onClick={() =>
-								run("Re-review created from current evidence.", async () => {
-									const created = await reviewsApi.rereview(detail._id, {
-										proofArtifact: currentProofArtifact.trim(),
-									});
-									const next = created?.data ?? created;
-									if (next?._id) window.location.hash = `#review-${next._id}`;
-								})
-							}
-						>
-							Create re-review
-						</button>
-					)}
-				</div>
-			</section>
 
-			<section aria-label="Audit trail">
-				<h4>Audit trail</h4>
-				<ul className="review-audit">
-					{audit.map((entry) => (
-						<li key={entry._id}>
-							{entry.action} · {shortId(entry.actorProfileId)} · {formatTime(entry.createdAt)} — {entry.summary}
-						</li>
-					))}
-				</ul>
-			</section>
+				<DecisionSection
+					busy={busy}
+					canDecide={canDecide}
+					decisionable={decisionable}
+					detail={detail}
+					isAssignee={isAssignee}
+					isEditor={isEditor}
+					isOwner={isOwner}
+					isReviewer={isReviewer}
+					members={members}
+					profileId={profileId}
+					run={run}
+				/>
+
+				<Discussion busy={busy} comments={comments} detail={detail} members={members} readOnly={isViewer} run={run} />
+
+				{!isViewer && <Rereview busy={busy} detail={detail} isOwner={isOwner} run={run} onOpenReview={onOpenReview} />}
+
+				<details className="reviews__disclosure">
+					<summary>
+						Activity <span className="num reviews__muted">{audit.length}</span>
+					</summary>
+					{audit.length === 0 ? (
+						<p className="reviews__muted">No activity recorded yet.</p>
+					) : (
+						<ol className="reviews__audit">
+							{audit.map((entry) => (
+								<li key={entry._id}>
+									<p>{entry.summary}</p>
+									<p className="reviews__muted">
+										<span className="reviews__mono">{entry.action}</span> by {memberName(members, entry.actorProfileId)},{" "}
+										<time dateTime={entry.createdAt} title={formatTimestamp(entry.createdAt)}>
+											{relativeTime(entry.createdAt)}
+										</time>
+									</p>
+								</li>
+							))}
+						</ol>
+					)}
+				</details>
+			</div>
+		</>
+	);
+}
+
+function StateLine({ label, state }) {
+	return (
+		<div className="reviews__state">
+			<span className="reviews__state-label">{label}</span>
+			<Verdict size="sm" state={state} />
 		</div>
 	);
 }
+
+function EvidenceSummary({ detail }) {
+	const evidence = detail.evidence ?? {};
+	const summaryKeys = EVIDENCE_SUMMARY_KEYS.filter((key) => evidence[key] != null && evidence[key] !== "");
+	// Empty evidence fields stay listed and show "—".
+	const otherKeys = Object.keys(evidence).filter((key) => !summaryKeys.includes(key));
+	const executions = Array.isArray(evidence.executionIds) ? evidence.executionIds.length : 0;
+	return (
+		<section aria-labelledby="reviews-evidence" className="reviews__section">
+			<h3 className="reviews__h3" id="reviews-evidence">
+				Attached evidence
+			</h3>
+			<p className="reviews__muted">Frozen when the review was created. It does not change.</p>
+			<dl className="reviews__facts">
+				{summaryKeys.map((key) => (
+					<div key={key}>
+						<dt>{fieldLabel(key)}</dt>
+						<dd>{key === "technicalState" ? <Verdict size="sm" state={evidence[key]} /> : <span className="reviews__mono">{evidenceValue(evidence[key])}</span>}</dd>
+					</div>
+				))}
+				<div>
+					<dt>Executions</dt>
+					<dd className="num">{executions}</dd>
+				</div>
+				<div>
+					<dt>Fingerprint</dt>
+					<dd className="reviews__mono" title={detail.evidenceFingerprint}>
+						{shortId(detail.evidenceFingerprint)}
+					</dd>
+				</div>
+			</dl>
+			{otherKeys.length > 0 && (
+				<details className="reviews__disclosure">
+					<summary>All evidence fields</summary>
+					<dl className="reviews__facts">
+						{otherKeys.map((key) => (
+							<div key={key}>
+								<dt>{fieldLabel(key)}</dt>
+								<dd className="reviews__mono">{evidenceValue(evidence[key])}</dd>
+							</div>
+						))}
+					</dl>
+				</details>
+			)}
+		</section>
+	);
+}
+
+function DecisionSection({ busy, canDecide, decisionable, detail, isAssignee, isEditor, isOwner, isReviewer, members, profileId, run }) {
+	// Which reason form is open: "changes" | "waive" | null.
+	const [reasonFor, setReasonFor] = useState(null);
+	const [reason, setReason] = useState("");
+	const options = memberOptions(members);
+
+	const openReason = (kind) => {
+		setReasonFor(kind);
+		setReason("");
+	};
+
+	const submitReason = async (event) => {
+		event.preventDefault();
+		const text = reason.trim();
+		const ok =
+			reasonFor === "waive"
+				? await run("Waived. Technical state unchanged.", () => reviewsApi.waive(detail._id, detail.revision, text))
+				: await run("Changes requested.", () => reviewsApi.decide(detail._id, detail.revision, "CHANGES_REQUESTED", text || undefined));
+		if (ok) setReasonFor(null);
+	};
+
+	return (
+		<section aria-labelledby="reviews-decision" className="reviews__section">
+			<h3 className="reviews__h3" id="reviews-decision">
+				Decision
+			</h3>
+
+			{!decisionable && (
+				<Notice role="note" tone={detail.freshness === "STALE" ? "warn" : "neutral"}>
+					{detail.freshness === "STALE"
+						? "This review is stale. Create a re-review from current evidence before you record a new decision."
+						: "This review is closed. Reopen it before you record a new decision."}
+				</Notice>
+			)}
+
+			{isOwner ? (
+				<div className="reviews__people">
+					<Field label="Assignee">
+						<Select
+							disabled={busy}
+							options={options}
+							size="sm"
+							value={String(detail.assigneeProfileId ?? "")}
+							onChange={(event) => run("Assignee updated.", () => reviewsApi.assign(detail._id, detail.revision, event.target.value || null))}
+						/>
+					</Field>
+					<Field label="Reviewer">
+						<Select
+							disabled={busy}
+							options={options}
+							size="sm"
+							value={String(detail.reviewerProfileId ?? "")}
+							onChange={(event) => run("Reviewer updated.", () => reviewsApi.setReviewer(detail._id, detail.revision, event.target.value || null))}
+						/>
+					</Field>
+				</div>
+			) : (
+				<dl className="reviews__facts">
+					<div>
+						<dt>Assignee</dt>
+						<dd>{memberName(members, detail.assigneeProfileId)}</dd>
+					</div>
+					<div>
+						<dt>Reviewer</dt>
+						<dd>{memberName(members, detail.reviewerProfileId)}</dd>
+					</div>
+				</dl>
+			)}
+
+			{isEditor && (!isAssignee || !isReviewer) && (
+				<div className="reviews__actions">
+					{!isAssignee && (
+						<Button disabled={busy} size="sm" onClick={() => run("Assigned to you.", () => reviewsApi.assign(detail._id, detail.revision, profileId))}>
+							Assign to me
+						</Button>
+					)}
+					{!isReviewer && (
+						<Button
+							disabled={busy}
+							size="sm"
+							onClick={() => run("You are now the reviewer.", () => reviewsApi.setReviewer(detail._id, detail.revision, profileId))}
+						>
+							Review this
+						</Button>
+					)}
+				</div>
+			)}
+
+			{reasonFor ? (
+				<form className="reviews__form" onSubmit={submitReason}>
+					<Field
+						hint={reasonFor === "waive" ? "Required. The technical state stays as it is; the waiver is recorded next to it." : null}
+						label={reasonFor === "waive" ? "Waiver reason" : "Change request reason"}
+						optional={reasonFor !== "waive"}
+					>
+						<TextArea data-autofocus maxLength={500} rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
+					</Field>
+					<div className="reviews__actions">
+						<Button disabled={busy} size="sm" variant="ghost" onClick={() => setReasonFor(null)}>
+							Cancel
+						</Button>
+						<Button disabled={reasonFor === "waive" && !reason.trim()} pending={busy} size="sm" type="submit" variant="primary">
+							{reasonFor === "waive" ? "Waive" : "Request changes"}
+						</Button>
+					</div>
+				</form>
+			) : (
+				(canDecide || (isOwner && detail.status !== "CLOSED")) && (
+					<div className="reviews__actions">
+						{isOwner && detail.status === "OPEN" && (
+							<Button disabled={busy} size="sm" onClick={() => run("Review started.", () => reviewsApi.setStatus(detail._id, detail.revision, "IN_REVIEW"))}>
+								Start review
+							</Button>
+						)}
+						{canDecide && (
+							<Button
+								disabled={busy}
+								size="sm"
+								variant="primary"
+								onClick={() => run("Approved. Technical state unchanged.", () => reviewsApi.decide(detail._id, detail.revision, "APPROVED"))}
+							>
+								Approve
+							</Button>
+						)}
+						{canDecide && (
+							<Button disabled={busy} size="sm" onClick={() => openReason("changes")}>
+								Request changes
+							</Button>
+						)}
+						{isOwner && decisionable && (
+							<Button disabled={busy} size="sm" onClick={() => openReason("waive")}>
+								Waive
+							</Button>
+						)}
+						{isOwner && detail.status !== "CLOSED" && (
+							<Button disabled={busy} size="sm" variant="ghost" onClick={() => run("Review closed.", () => reviewsApi.close(detail._id, detail.revision))}>
+								Close review
+							</Button>
+						)}
+					</div>
+				)
+			)}
+		</section>
+	);
+}
+
+function Discussion({ busy, comments, detail, members, readOnly, run }) {
+	const [body, setBody] = useState("");
+	const [mentionId, setMentionId] = useState("");
+
+	const submit = async (event) => {
+		event.preventDefault();
+		const text = body.trim();
+		if (!text) return;
+		const ok = await run("Comment added.", () => reviewsApi.addComment(detail._id, text, mentionId ? [mentionId] : []));
+		if (ok) {
+			setBody("");
+			setMentionId("");
+		}
+	};
+
+	return (
+		<section aria-labelledby="reviews-discussion" className="reviews__section">
+			<h3 className="reviews__h3" id="reviews-discussion">
+				Discussion
+			</h3>
+			{comments.length === 0 ? (
+				<p className="reviews__muted">{readOnly ? "No comments yet." : "No comments yet. Start the discussion below."}</p>
+			) : (
+				<ol className="reviews__comments">
+					{comments.map((comment) => (
+						<li className="reviews__comment" key={comment._id}>
+							<p className="reviews__comment-head">
+								<span className="reviews__comment-author">{memberName(members, comment.authorProfileId)}</span>
+								<time className="reviews__muted" dateTime={comment.createdAt} title={formatTimestamp(comment.createdAt)}>
+									{relativeTime(comment.createdAt)}
+								</time>
+							</p>
+							<p className="reviews__prose">{comment.body}</p>
+							{(comment.mentions ?? []).length > 0 && (
+								<p className="reviews__muted">Mentioned {comment.mentions.map((id) => memberName(members, id)).join(", ")}</p>
+							)}
+						</li>
+					))}
+				</ol>
+			)}
+			{!readOnly && (
+				<form className="reviews__form" onSubmit={submit}>
+					<Field label="Comment">
+						<TextArea maxLength={2000} rows={3} value={body} onChange={(event) => setBody(event.target.value)} />
+					</Field>
+					<Field label="Mention a member" optional>
+						<Select options={memberOptions(members)} size="sm" value={mentionId} onChange={(event) => setMentionId(event.target.value)} />
+					</Field>
+					<div className="reviews__actions">
+						<Button disabled={!body.trim()} pending={busy} size="sm" type="submit">
+							Add comment
+						</Button>
+					</div>
+				</form>
+			)}
+		</section>
+	);
+}
+
+function Rereview({ busy, detail, isOwner, onOpenReview, run }) {
+	const [proofArtifact, setProofArtifact] = useState("");
+	const stale = detail.freshness === "STALE";
+
+	const createRereview = () =>
+		run("Re-review created from current evidence.", async () => {
+			const created = unwrap(await reviewsApi.rereview(detail._id, { proofArtifact: proofArtifact.trim() }), null);
+			if (created?._id) onOpenReview(created._id);
+		});
+
+	return (
+		<details className="reviews__disclosure" open={stale || undefined}>
+			<summary>Recheck with current evidence</summary>
+			<div className="reviews__form">
+				<p className="reviews__muted">
+					Recheck freshness compares the frozen evidence with the current state. A re-review starts a new review from a current Verification Proof.
+				</p>
+				<Field hint="Optional to recheck freshness. Required to create a re-review." label="Current Verification Proof">
+					<TextArea code rows={4} value={proofArtifact} onChange={(event) => setProofArtifact(event.target.value)} />
+				</Field>
+				<div className="reviews__actions">
+					<Button
+						disabled={busy}
+						size="sm"
+						onClick={() => run("Freshness rechecked.", () => reviewsApi.refresh(detail._id, proofArtifact.trim() || null))}
+					>
+						Recheck freshness
+					</Button>
+					{isOwner && (
+						<Button disabled={busy || !proofArtifact.trim()} size="sm" variant={stale ? "primary" : "secondary"} onClick={createRereview}>
+							Create re-review
+						</Button>
+					)}
+				</div>
+			</div>
+		</details>
+	);
+}
+
+/* ---------- Promote ---------- */
 
 function PromoteForm({ members, onClose, onCreated, onToast, seed }) {
 	const seededProof = Boolean(seed?.proofArtifact);
@@ -519,7 +823,7 @@ function PromoteForm({ members, onClose, onCreated, onToast, seed }) {
 				proofArtifact: proofArtifact.trim(),
 				...(assigneeProfileId ? { assigneeProfileId } : {}),
 			});
-			onCreated(created?.data ?? created);
+			onCreated(unwrap(created, null));
 			onToast?.("Review promoted with frozen evidence.", "success");
 		} catch (submitError) {
 			onToast?.(submitError.message, "error");
@@ -529,70 +833,78 @@ function PromoteForm({ members, onClose, onCreated, onToast, seed }) {
 	}
 
 	return (
-		<form className="review-detail promote-form" onSubmit={submit} aria-label="Promote to review">
-			<h3>Promote to review</h3>
-			<p className="promote-hint">
-				{seededProof
-					? "This proof came directly from Tracer's evidence view. Review metadata is editable; technical truth is not."
-					: "Explicit creation only. Paste a Verification Proof; the backend validates it and derives machine-owned technical state and evidence identities. Promotion never auto-sends, auto-saves, or re-executes."}
-			</p>
-			<label>
-				Title
-				<input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} required />
-			</label>
-			<label>
-				Finding type
-				<select disabled={seededProof} value={findingType} onChange={(event) => setFindingType(event.target.value)}>
-					{FINDING_TYPES.map((type) => (
-						<option key={type} value={type}>
-							{type}
-						</option>
-					))}
-				</select>
-			</label>
-			<label>
-				Finding summary
-				<textarea value={findingSummary} onChange={(event) => setFindingSummary(event.target.value)} rows={3} maxLength={1000} required />
-			</label>
-			{seededProof ? (
-				<div className="review-attached-proof" role="note">
-					<strong>Verification Proof attached</strong>
-					<p>
-						{seed?.proofId ? `Proof ${seed.proofId}` : "The validated proof"} is carried internally from the evidence view
-						{seed?.proofState ? ` · technical state ${seed.proofState}` : ""}. The backend validates it again when the review is created.
+		<>
+			<header className="navpanel__header reviews__detail-head">
+				<IconButton disabled={busy} icon={ArrowLeft} label="Back to all reviews" size="sm" onClick={onClose} />
+				<h2 className="navpanel__title" id="reviews-promote-title">
+					Promote to review
+				</h2>
+			</header>
+			<div className="navpanel__body">
+				<form aria-labelledby="reviews-promote-title" className="reviews__form reviews__promote" data-testid="review-promote-form" onSubmit={submit}>
+					<p className="reviews__muted">
+						{seededProof
+							? "This proof came straight from the evidence view. You can edit the review details; the technical state comes from the proof."
+							: "Paste a Verification Proof. The backend checks it and sets the technical state and evidence. Promotion never sends, saves or runs anything."}
 					</p>
-				</div>
-			) : (
-				<label>
-					Verification Proof artifact
-					<textarea
-						value={proofArtifact}
-						onChange={(event) => setProofArtifact(event.target.value)}
-						rows={6}
-						required
-						placeholder="Paste the exported Tracer Verification Proof JSON. Technical state and evidence identities are derived by the backend."
-					/>
-				</label>
-			)}
-			<label>
-				Assignee
-				<select value={assigneeProfileId} onChange={(event) => setAssigneeProfileId(event.target.value)}>
-					<option value="">Nobody</option>
-					{members.map((member) => (
-						<option key={member.profileId} value={member.profileId}>
-							{memberLabel(member)}
-						</option>
-					))}
-				</select>
-			</label>
-			<div className="decision-actions">
-				<button disabled={busy || !proofArtifact.trim()} type="submit">
-					Promote
-				</button>
-				<button disabled={busy} type="button" onClick={onClose}>
-					Cancel
-				</button>
+					<Field label="Title">
+						<TextInput maxLength={120} required value={title} onChange={(event) => setTitle(event.target.value)} />
+					</Field>
+					<Field hint={seededProof ? "Set by the attached proof." : null} label="Finding type">
+						<Select
+							disabled={seededProof}
+							options={FINDING_TYPES.map((type) => ({ value: type, label: sentenceCase(type) }))}
+							value={findingType}
+							onChange={(event) => setFindingType(event.target.value)}
+						/>
+					</Field>
+					<Field label="Finding summary">
+						<TextArea maxLength={1000} required rows={3} value={findingSummary} onChange={(event) => setFindingSummary(event.target.value)} />
+					</Field>
+					{seededProof ? (
+						<div className="reviews__attached" data-testid="review-attached-proof" role="note">
+							<p className="reviews__attached-title">Verification Proof attached</p>
+							<dl className="reviews__facts">
+								<div>
+									<dt>Proof</dt>
+									<dd className="reviews__mono">{seed?.proofId ?? "The validated proof"}</dd>
+								</div>
+								{seed?.proofState && (
+									<div>
+										<dt>Technical state</dt>
+										<dd>
+											<Verdict size="sm" state={seed.proofState} />
+										</dd>
+									</div>
+								)}
+							</dl>
+							<p className="reviews__muted">Carried from the evidence view. The backend checks it again when it creates the review.</p>
+						</div>
+					) : (
+						<Field label="Verification Proof">
+							<TextArea
+								code
+								placeholder="Paste the exported Tracer Verification Proof JSON. Technical state and evidence identities are derived by the backend."
+								required
+								rows={6}
+								value={proofArtifact}
+								onChange={(event) => setProofArtifact(event.target.value)}
+							/>
+						</Field>
+					)}
+					<Field label="Assignee" optional>
+						<Select options={memberOptions(members)} value={assigneeProfileId} onChange={(event) => setAssigneeProfileId(event.target.value)} />
+					</Field>
+					<div className="reviews__actions reviews__actions--end">
+						<Button disabled={busy} variant="ghost" onClick={onClose}>
+							Cancel
+						</Button>
+						<Button disabled={!proofArtifact.trim() || !title.trim() || !findingSummary.trim()} pending={busy} type="submit" variant="primary">
+							Promote to review
+						</Button>
+					</div>
+				</form>
 			</div>
-		</form>
+		</>
 	);
 }

@@ -521,6 +521,10 @@ describe.skipIf(!ready)("collaboration and versioning", () => {
 			const personalView = await preferenceService.get(JORDAN, String(personal._id));
 			expect(personalView.activeEnvironmentId).toBeNull();
 			expect(personalView.collectionOrder).toEqual([]);
+
+			// A new order in one workspace keeps the order of the other one.
+			await preferenceService.update(JORDAN, { collectionOrder: [] }, String(personal._id));
+			expect((await preferenceService.get(JORDAN, workspaceId)).collectionOrder).toEqual([String(sharedCollection._id)]);
 		});
 
 		mtest("legacy preference reads and writes without a workspace still work unchanged", async () => {

@@ -191,7 +191,6 @@ describe("cURL import: bodies", () => {
 	test("treats --data-raw @value as literal data but rejects file reads", () => {
 		expect(imported(`curl --data-raw '@not-a-file' ${echo}`).request.body.text).toBe("@not-a-file");
 		expect(codes(`curl -d @payload.json ${echo}`)).toEqual(["FILE_READ"]);
-		expect(codes(`curl --data-binary @payload.bin ${echo}`)).toEqual(["FILE_READ"]);
 	});
 
 	test("rejects GET and HEAD bodies that Tracer cannot send", () => {
@@ -309,9 +308,8 @@ describe("cURL import: ignored and unsupported options", () => {
 	});
 
 	test("rejects unsupported body formats and auth schemes", () => {
-		expect(codes(`curl -F 'file=@a.png' ${echo}`)).toEqual(["UNSUPPORTED_OPTION"]);
-		expect(codes(`curl --data-urlencode 'a=1' ${echo}`)).toEqual(["UNSUPPORTED_OPTION"]);
-		expect(codes(`curl --digest -u ada:x ${echo}`)).toEqual(["UNSUPPORTED_OPTION"]);
+		expect(codes(`curl -T a.png ${echo}`)).toEqual(["UNSUPPORTED_OPTION"]);
+		expect(codes(`curl --ntlm -u ada:x ${echo}`)).toEqual(["UNSUPPORTED_OPTION"]);
 	});
 
 	test("rejects shell substitution and operators", () => {
@@ -386,5 +384,65 @@ describe("cURL import: malformed commands", () => {
 			if (result.ok) expect(result.errors).toEqual([]);
 			else expect(result.request).toBeNull();
 		}
+	});
+});
+
+describe("parseCurl: forms, files, digest and custom methods", () => {
+	const url = "https://api.example.com/upload";
+	const parse = (command) => parseCurl(command);
+
+	test("form parts become form-data rows, and files must be chosen again", () => {
+		const result = parse(`curl ${url} -H 'Content-Type: multipart/form-data; boundary=x' -F title=Q4 -F 'report=@"/tmp/my report.csv";type=text/csv' --form-string 'raw=@x;type=y' -F 'note="a;b";type=text/plain'`);
+		expect(result.ok).toBe(true);
+		expect(result.request).toMatchObject({
+			method: "POST",
+			headers: [],
+			body: {
+				mode: "formdata",
+				rows: [
+					{ key: "title", value: "Q4", type: "text" },
+					{ key: "report", value: "", type: "file", file: null },
+					{ key: "raw", value: "@x;type=y", type: "text" },
+					{ key: "note", value: "a;b", type: "text" },
+				],
+			},
+		});
+		expect(result.warnings.map((item) => item.message)).toEqual(['Choose the file "my report.csv" in the Body section. A command holds only its path.']);
+	});
+
+	test("--data-binary with a file becomes a binary body", () => {
+		const result = parse(`curl -X PUT --data-binary @C:\\\\x\\\\payload.bin ${url}`);
+		expect(result.request).toMatchObject({ method: "PUT", body: { mode: "binary", file: null } });
+		expect(result.warnings[0]).toMatchObject({ code: "FILE_CHOOSE" });
+		expect(result.warnings[0].message).toContain('"payload.bin"');
+	});
+
+	test("--data-urlencode becomes rows, or encoded text with -d and -G", () => {
+		expect(parse(`curl ${url} --data-urlencode 'a=1 & 2' --data-urlencode b=x`).request.body).toEqual({
+			mode: "urlencoded",
+			rows: [
+				{ key: "a", value: "1 & 2" },
+				{ key: "b", value: "x" },
+			],
+		});
+		expect(parse(`curl ${url} -d z=1 --data-urlencode 'a=1 2'`).request.body.text).toBe("z=1&a=1%202");
+		expect(parse(`curl -G ${url} --data-urlencode 'a=1 2'`).request.urlTemplate).toBe(`${url}?a=1%202`);
+	});
+
+	test("--digest keeps the credentials as a send-only Digest override", () => {
+		expect(parse(`curl --digest -u ada:x ${url}`).authOverride).toEqual({ mode: "digest", usernameTemplate: "ada", passwordTemplate: "x" });
+	});
+
+	test("a custom method is kept", () => {
+		expect(parse(`curl -X purge ${url}`).request.method).toBe("PURGE");
+	});
+
+	test("mixed bodies and unreadable files are refused", () => {
+		const code = (command) => parse(command).errors[0]?.code;
+		expect(code(`curl ${url} -F a=1 -d b=2`)).toBe("AMBIGUOUS_BODY");
+		expect(code(`curl ${url} -F 'a=<notes.txt'`)).toBe("FILE_READ");
+		expect(code(`curl ${url} -F a`)).toBe("INVALID_OPTION");
+		expect(code(`curl ${url} --data-urlencode name@file`)).toBe("FILE_READ");
+		expect(code(`curl -X GET ${url} -F a=1`)).toBe("METHOD_BODY_CONFLICT");
 	});
 });

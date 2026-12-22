@@ -9,6 +9,7 @@ import {
 	responsePayloadFrom,
 	selectableRequestRows,
 	updateInput,
+	proposeExampleName,
 } from "./example-draft.js";
 
 function resultFixture() {
@@ -152,5 +153,24 @@ describe("example drafts", () => {
 			source: { type: "response" },
 		});
 		expect(summary).toEqual({ method: "POST", path: "/orders", status: 201, contentType: "application/json", rules: 2, source: "From a live response" });
+	});
+});
+
+describe("proposeExampleName", () => {
+	test("uses the request name and the status", () => {
+		expect(proposeExampleName("Get order", 404)).toBe("Get order 404");
+		expect(proposeExampleName("  ", undefined)).toBe("Request");
+	});
+
+	test("skips names that exist, in any letter case", () => {
+		expect(proposeExampleName("Get order", 200, ["get order 200", "Get order 200 (2)"])).toBe("Get order 200 (3)");
+	});
+
+	test("stays in the length limit of the name field", () => {
+		const long = "x".repeat(100);
+		const first = proposeExampleName(long, 200);
+		const second = proposeExampleName(long, 200, [first]);
+		expect([first.length, second.length]).toEqual([80, 80]);
+		expect(second.endsWith(" (2)")).toBe(true);
 	});
 });

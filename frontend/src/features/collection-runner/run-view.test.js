@@ -45,7 +45,7 @@ describe("runner planning", () => {
 	test("enforces run bounds before starting", () => {
 		expect(planLimitError(1, 3)).toBe("");
 		expect(planLimitError(1, 0)).toContain("does not include any requests");
-		expect(planLimitError(26, 3)).toContain("between 1 and 25");
+		expect(planLimitError(101, 1)).toContain("between 1 and 100");
 		expect(planLimitError(2, 3)).toBe("");
 		expect(planLimitError(25, 9)).toContain("at most 200");
 	});

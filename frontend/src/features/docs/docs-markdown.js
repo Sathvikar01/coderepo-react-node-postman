@@ -6,6 +6,8 @@
 // fenced block picks a fence longer than the longest backtick run it contains so a body
 // cannot escape its own code block. Content inside a fence is never rewritten.
 
+import { ROW_BODY_LABELS } from "./docs-model.js";
+
 const EMPTY = "\u2014";
 const NOTICE_PREFIX = "> ";
 
@@ -80,6 +82,15 @@ function requestDocsLines(request) {
 				request.auth.fields.map((field) => [field.label, field.text || EMPTY]),
 			),
 		);
+	if (request.pathVariables.length > 0)
+		lines.push(
+			"**Path variables**",
+			"",
+			...table(
+				["Name", "Value"],
+				request.pathVariables.map((row) => [row.key, row.value]),
+			),
+		);
 	if (request.query.length > 0)
 		lines.push(
 			"**Query parameters**",
@@ -98,9 +109,9 @@ function requestDocsLines(request) {
 				request.headers.map((row) => [row.key, row.value, row.enabled ? "yes" : "no"]),
 			),
 		);
-	if (request.body.mode === "urlencoded" && request.body.rows.length > 0)
+	if (request.body.rows.length > 0)
 		lines.push(
-			"**Body (_application/x-www-form-urlencoded_)**",
+			`**Body (_${ROW_BODY_LABELS[request.body.mode]}_)**`,
 			"",
 			...table(
 				["Field", "Value", "Enabled"],
@@ -110,7 +121,8 @@ function requestDocsLines(request) {
 	else if (request.body.text) {
 		const json = request.body.mode === "json";
 		const label = json ? "application/json" : escapeProse(request.body.contentType || "text/plain");
-		lines.push(`**Body (_${label}_)**`, "", ...block(request.body.text, json ? "json" : "text"));
+		lines.push(`**Body (_${label}_)**`, "", ...block(request.body.text, json ? "json" : request.body.mode === "graphql" ? "graphql" : "text"));
+		if (request.body.variables) lines.push("**Variables**", "", ...block(request.body.variables, "json"));
 	}
 	for (const notice of request.body.notices) lines.push(`${NOTICE_PREFIX}${escapeProse(notice)}`, "");
 	lines.push(...requestVariablesSection(request));

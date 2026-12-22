@@ -152,7 +152,7 @@ describe("schema validation", () => {
 				parseProject(
 					JSON.stringify({
 						...base,
-						collections: [{ ...base.collections[0], requests: [portableRequest({ method: "FETCH" })] }],
+						collections: [{ ...base.collections[0], requests: [portableRequest({ method: "FETCH IT" })] }],
 					}),
 				),
 			).code,

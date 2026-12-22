@@ -1,6 +1,7 @@
 import { AppError } from "../../shared/errors/app-error.js";
 import { collectionService } from "../collections/collection.service.js";
 import { environmentService } from "../environments/environment.service.js";
+import { globalsService } from "../variables/globals.service.js";
 import { versionsService } from "../versions/versions.service.js";
 import { buildSafeSnapshot } from "../versions/snapshot.js";
 import { fingerprintSnapshot } from "../versions/canonical.js";
@@ -82,9 +83,9 @@ function workspaceForImpact({ collectionVersion, collectionId, ownerProfileId, e
 	};
 }
 
-function secretMapFor(profileId, collection, environment, resolveSecretAlias) {
+function secretMapFor(profileId, { globals, collection, environment }, resolveSecretAlias) {
 	const secrets = new Map();
-	for (const variable of [...(collection?.variables ?? []), ...(environment?.variables ?? [])]) {
+	for (const variable of [globals, collection, environment].flatMap((scope) => scope?.variables ?? [])) {
 		if (variable?.enabled === false || variable?.kind !== "secretRef" || !variable.key || !variable.alias) continue;
 		const value = resolveSecretAlias(profileId, variable.alias);
 		if (value !== null && value !== undefined) secrets.set(variable.key, value);
@@ -107,10 +108,10 @@ function requestById(collection, requestId) {
 	return (collection?.requests ?? []).find((request) => String(request.id ?? request._id) === String(requestId)) ?? null;
 }
 
-function buildCandidate({ request, collectionId, collection, environment, secrets }) {
+function buildCandidate({ request, collectionId, globals, collection, environment, secrets }) {
 	const requestId = idOf(request.id ?? request._id);
 	try {
-		const compiled = compileRequest({ request, collection, environment, secrets });
+		const compiled = compileRequest({ request, globals, collection, environment, secrets });
 		const url = new URL(compiled.url);
 		const defaultPort = url.protocol === "https:" ? 443 : 80;
 		return {
@@ -196,6 +197,7 @@ function publicAnalysis(analysis) {
 export function createChangeSafetyService({
 	collections = collectionService,
 	environments = environmentService,
+	globalVariables = globalsService,
 	versions = versionsService,
 	analyzeImpact = analyzeWorkspaceDiff,
 	analyzeDrift = analyzeEnvironmentDrift,
@@ -290,7 +292,8 @@ export function createChangeSafetyService({
 			blockers.push({ code: "NO_AFFECTED_REQUESTS", message: "The selected change has no affected request that can be rehearsed." });
 		}
 
-		const secrets = secretMapFor(profileId, collection, targetEnvironment, resolveSecretAlias);
+		const globals = await globalVariables.forExecution(String(workspaceScope.workspaceId));
+		const secrets = secretMapFor(profileId, { globals, collection, environment: targetEnvironment }, resolveSecretAlias);
 		const candidates = [];
 		const policyRequests = [];
 		const compileErrors = [];
@@ -307,6 +310,7 @@ export function createChangeSafetyService({
 			const built = buildCandidate({
 				request,
 				collectionId: String(input.collectionId),
+				globals,
 				collection,
 				environment: targetEnvironment,
 				secrets,

@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { LIMITS, utf8Bytes } from "./limits.js";
+import { METHOD_MESSAGE, NO_BODY_METHODS, OAUTH2_GRANTS, credentialFields, isRequestMethod } from "./request-model.js";
 
-export const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-export const AUTH_MODES = ["inherit", "none", "bearer", "basic", "apiKey"];
+export { AUTH_MODES, METHODS } from "./request-model.js";
 export const CREDENTIAL_REFERENCE = /\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}/;
 
 const idSchema = z.uuid("Provide a valid identifier.");
+export const methodSchema = z.string().refine(isRequestMethod, METHOD_MESSAGE);
+
 export const rowSchema = z
 	.object({
 		id: idSchema,
@@ -66,6 +68,24 @@ export const variablesSchema = z
 			context.addIssue({ code: "custom", message: "The variable scope is limited to 64 KiB." });
 	});
 
+const template = z.string().max(8192);
+const optionalTemplate = template.default("");
+
+export const oauth2Schema = z
+	.object({
+		mode: z.literal("oauth2"),
+		grant: z.enum(OAUTH2_GRANTS),
+		authorizationUrlTemplate: optionalTemplate,
+		tokenUrlTemplate: template,
+		clientIdTemplate: template,
+		clientSecretTemplate: optionalTemplate,
+		usernameTemplate: optionalTemplate,
+		passwordTemplate: optionalTemplate,
+		scopeTemplate: optionalTemplate,
+		clientAuth: z.enum(["header", "body"]).default("header"),
+	})
+	.strict();
+
 export const authSchema = z.discriminatedUnion("mode", [
 	z.object({ mode: z.literal("inherit") }).strict(),
 	z.object({ mode: z.literal("none") }).strict(),
@@ -79,14 +99,55 @@ export const authSchema = z.discriminatedUnion("mode", [
 			in: z.enum(["header", "query"]),
 		})
 		.strict(),
+	z.object({ mode: z.literal("digest"), usernameTemplate: template, passwordTemplate: template }).strict(),
+	oauth2Schema,
 ]);
 
-const bodySchema = z.discriminatedUnion("mode", [
+// A body stores a reference to an uploaded file, never its bytes.
+export const fileReferenceSchema = z
+	.object({
+		fileId: z.string().regex(/^[a-f\d]{24}$/i, "Provide a valid file identifier."),
+		name: z.string().min(1).max(LIMITS.fileName),
+		contentType: z.string().max(200).default("application/octet-stream"),
+		size: z.number().int().min(0).max(LIMITS.fileBytes),
+		sha256: z.string().regex(/^[a-f\d]{64}$/),
+	})
+	.strict();
+
+const formRowSchema = rowSchema
+	.extend({
+		type: z.enum(["text", "file"]).default("text"),
+		file: fileReferenceSchema.nullable().optional(),
+	})
+	.strict();
+
+export const bodySchema = z.discriminatedUnion("mode", [
 	z.object({ mode: z.literal("none") }).strict(),
 	z.object({ mode: z.literal("json"), text: z.string() }).strict(),
 	z.object({ mode: z.literal("text"), text: z.string(), contentType: z.string().trim().max(200).default("text/plain") }).strict(),
 	z.object({ mode: z.literal("urlencoded"), rows: rowsSchema }).strict(),
+	z
+		.object({ mode: z.literal("formdata"), rows: z.array(formRowSchema).max(LIMITS.rowsPerList, "A list may contain at most 100 rows.") })
+		.strict(),
+	z.object({ mode: z.literal("binary"), file: fileReferenceSchema.nullable().default(null) }).strict(),
+	z
+		.object({ mode: z.literal("graphql"), query: z.string(), variables: z.string().default(""), operationName: z.string().max(200).default("") })
+		.strict(),
 ]);
+
+const CREDENTIAL_NAMES = { bearer: "bearer", basic: "basic", apiKey: "API-key", digest: "digest", oauth2: "OAuth" };
+
+// Adds an issue for each stored credential that is not a variable reference.
+export function checkCredentialReferences(auth, context, subject = "Saved") {
+	for (const field of credentialFields(auth)) {
+		if (CREDENTIAL_REFERENCE.test(auth[field] ?? "")) continue;
+		context.addIssue({
+			code: "custom",
+			path: ["auth", field],
+			message: `${subject} ${CREDENTIAL_NAMES[auth.mode]} credentials must use a variable reference.`,
+		});
+	}
+}
 
 const scriptSource = (label) =>
 	z
@@ -172,12 +233,14 @@ export const requestDefinitionSchema = z
 		id: idSchema,
 		folderId: z.union([idSchema, z.null()]).default(null),
 		name: z.string().trim().min(1).max(LIMITS.name),
-		method: z.enum(METHODS),
+		method: methodSchema,
 		urlTemplate: z
 			.string()
 			.max(LIMITS.urlBytes)
 			.refine((value) => utf8Bytes(value) <= LIMITS.urlBytes, "URL templates are limited to 8 KiB."),
 		query: rowsSchema,
+		// One row for each `:name` segment of the URL. Absent when the URL has none.
+		pathVariables: rowsSchema.optional(),
 		headers: rowsSchema,
 		body: bodySchema,
 		auth: authSchema,
@@ -187,18 +250,10 @@ export const requestDefinitionSchema = z
 	})
 	.strict()
 	.superRefine((request, context) => {
-		if (["GET", "HEAD"].includes(request.method) && request.body.mode !== "none") {
+		if (NO_BODY_METHODS.includes(request.method) && request.body.mode !== "none") {
 			context.addIssue({ code: "custom", path: ["body"], message: `${request.method} requests cannot include a body.` });
 		}
-		if (request.auth.mode === "bearer" && !CREDENTIAL_REFERENCE.test(request.auth.tokenTemplate))
-			context.addIssue({ code: "custom", path: ["auth", "tokenTemplate"], message: "Saved bearer credentials must use a variable reference." });
-		if (
-			request.auth.mode === "basic" &&
-			(!CREDENTIAL_REFERENCE.test(request.auth.usernameTemplate) || !CREDENTIAL_REFERENCE.test(request.auth.passwordTemplate))
-		)
-			context.addIssue({ code: "custom", path: ["auth"], message: "Saved basic credentials must use variable references." });
-		if (request.auth.mode === "apiKey" && !CREDENTIAL_REFERENCE.test(request.auth.valueTemplate))
-			context.addIssue({ code: "custom", path: ["auth", "valueTemplate"], message: "Saved API-key credentials must use a variable reference." });
+		checkCredentialReferences(request.auth, context);
 		const seen = new Set();
 		request.headers.forEach((row, index) => {
 			if (!row.enabled) return;

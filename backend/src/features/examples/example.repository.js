@@ -1,6 +1,6 @@
 import { Example } from "./example.model.js";
 
-const SUMMARY = "_id name source match.method match.path response.status response.contentType createdAt updatedAt";
+const SUMMARY = "_id name source match.method match.path match.query match.headers response.status response.contentType createdAt updatedAt";
 
 export const exampleRepository = {
 	list: (ownerProfileId) => Example.find({ ownerProfileId }).select(SUMMARY).sort({ updatedAt: -1, _id: -1 }).lean(),

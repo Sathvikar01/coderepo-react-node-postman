@@ -1,16 +1,15 @@
-import { useState } from "react";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
-import { Modal } from "../../shared/components/Modal.jsx";
-import { TracerSymbol } from "../../shared/components/TracerBrand.jsx";
+import { useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { useRovingTabs } from "../../shared/hooks/useRovingTabs.js";
+import { DialogBody, DialogHeader, FullscreenView } from "../../shared/ui/index.js";
 import {
 	CONCEPTS,
 	CORE_STORY_FLOW,
 	DATA_CATEGORIES,
 	DATA_MINIMIZATION,
 	DATA_NOTE,
-	INVESTIGATION_WORKFLOW,
 	INVESTIGATE_INTRO,
+	INVESTIGATION_WORKFLOW,
 	PRODUCT_MODEL,
 	PRODUCT_ONE_LINER,
 	PRODUCT_SURFACES,
@@ -24,137 +23,118 @@ import {
 	VERIFY_INTRO,
 } from "./product-content.js";
 import { WorkflowProgression } from "./WorkflowProgression.jsx";
-import "./product.css";
 
-// Phase 48A — Product identity surfaces: Getting Started, About, Security &
-// Safety, Data Handling, and Responsible Use.
+// The product guide: Getting Started, About, Security & Safety, Data Handling
+// and Responsible Use, in one full-screen reader.
 //
-// These are in-product surfaces rendered with the existing modal conventions.
-// They are presentation only:
-//
-//   * They describe behavior the repository actually implements. No claim here
-//     asserts a certification, an audit, or a compliance status.
-//   * They never render a verification state. Anything that looks like state is
-//     a concept explanation, not the state of the user's workspace.
-//
-// Opening this from the header does not change any workspace state.
+// Presentation only. The copy describes behavior the repository implements and
+// claims no certification, audit or compliance status. Nothing here renders the
+// state of the user's workspace: anything that looks like a state is a concept
+// explanation. Opening the guide changes no workspace state.
 
-function SurfaceTabs({ activeId, onSelect, tabsRef }) {
+const VERIFICATION_FLOW_TEXT = VERIFICATION_WORKFLOW.map((step) => step.label).join(" → ");
+
+function Section({ title = null, children }) {
 	return (
-		<div aria-label="Product information sections" className="product-tabs" onKeyDown={tabsRef.onKeyDown} ref={tabsRef.listRef} role="tablist">
-			{PRODUCT_SURFACES.map((surface) => (
-				<button
-					aria-selected={activeId === surface.id}
-					className="product-tab"
-					key={surface.id}
-					role="tab"
-					tabIndex={activeId === surface.id ? 0 : -1}
-					type="button"
-					onClick={() => onSelect(surface.id)}
-				>
-					<MaterialIcon size={16}>{surface.icon}</MaterialIcon>
-					{surface.label}
-				</button>
-			))}
-		</div>
+		<section className="product__section">
+			{title && <h3 className="product__h3">{title}</h3>}
+			{children}
+		</section>
 	);
 }
 
-function ModelGrid() {
+/** Label and explanation pairs, divided by hairlines. */
+function TermList({ items }) {
 	return (
-		<div className="product-model-grid">
-			{PRODUCT_MODEL.map((part) => (
-				<article className="product-model-card" key={part.id}>
-					<h4>{part.label}</h4>
-					<p>{part.summary}</p>
-					<p className="product-model-detail">{part.detail}</p>
-					<ul className="product-chip-row">
-						{part.surfaces.map((surface) => (
-							<li className="product-chip" key={surface}>
-								{surface}
-							</li>
-						))}
-					</ul>
-				</article>
+		<dl className="product__terms">
+			{items.map((item) => (
+				<div className="product__term" key={item.id}>
+					<dt>{item.label}</dt>
+					<dd>{item.body}</dd>
+				</div>
 			))}
-		</div>
+		</dl>
 	);
+}
+
+function ModelList() {
+	return (
+		<dl className="product__terms">
+			{PRODUCT_MODEL.map((part) => (
+				<div className="product__term" key={part.id}>
+					<dt>{part.label}</dt>
+					<dd>
+						<p>{part.summary}</p>
+						<p className="product__muted">{part.detail}</p>
+						<p className="product__where">Where: {part.surfaces.join(", ")}</p>
+					</dd>
+				</div>
+			))}
+		</dl>
+	);
+}
+
+function Flow({ children }) {
+	return <p className="product__flow">{children}</p>;
 }
 
 function HelpSurface({ onSelect }) {
 	return (
 		<>
-			<section className="product-section">
-				<p className="product-lead">{PRODUCT_TAGLINE}. {PRODUCT_ONE_LINER}</p>
-				<p className="product-note">
-					Use this page as a map. Every step below opens a surface that already exists in the workspace.
+			<Section>
+				<p className="product__lead">
+					{PRODUCT_TAGLINE}. {PRODUCT_ONE_LINER}
 				</p>
-			</section>
+				<p className="product__muted">Use this guide as a map. Each step opens a surface that already exists in the workspace.</p>
+			</Section>
 
-			<section className="product-section">
-				<h3>Quick start</h3>
-				<ol className="product-steps">
+			<Section title="Quick start">
+				<ol className="product__quickstart">
 					{QUICK_START.map((step, index) => (
-						<li key={step.id}>
-							<span aria-hidden="true" className="product-step-index">
+						<li className="product__quickstep" key={step.id}>
+							<span aria-hidden="true" className="product__quickstep-index num">
 								{index + 1}
 							</span>
 							<div>
-								<strong>{step.title}</strong>
+								<h4 className="product__h4">{step.title}</h4>
 								<p>{step.body}</p>
 							</div>
 						</li>
 					))}
 				</ol>
-			</section>
+			</Section>
 
-			<section className="product-section">
-				<h3>What Tracer adds</h3>
-				<ModelGrid />
-			</section>
+			<Section title="What Tracer adds">
+				<ModelList />
+			</Section>
 
-			<section className="product-section">
-				<h3>Investigate a failure</h3>
-				<p className="product-flow">{INVESTIGATE_INTRO.flow}</p>
-				<WorkflowProgression workflow={INVESTIGATION_WORKFLOW} label="Investigation workflow" />
-				<p className="product-note">{INVESTIGATE_INTRO.body}</p>
-			</section>
+			<Section title="Investigate a failure">
+				<Flow>{INVESTIGATE_INTRO.flow}</Flow>
+				<WorkflowProgression label="Investigation workflow" workflow={INVESTIGATION_WORKFLOW} />
+				<p className="product__muted">{INVESTIGATE_INTRO.body}</p>
+			</Section>
 
-			<section className="product-section">
-				<h3>Verify a change</h3>
-				<p className="product-flow">{VERIFY_INTRO.flow}</p>
+			<Section title="Verify a change">
+				<Flow>{VERIFY_INTRO.flow}</Flow>
 				<WorkflowProgression label="Verification workflow" workflow={VERIFICATION_WORKFLOW} />
-				<p className="product-note">{VERIFY_INTRO.body}</p>
-			</section>
+				<p className="product__muted">{VERIFY_INTRO.body}</p>
+			</Section>
 
-			<section className="product-section">
-				<h3>Key concepts</h3>
-				<dl className="product-concept-list">
-					{Object.entries(CONCEPTS).map(([key, entry]) => (
-						<div className="product-concept" key={key}>
-							<dt>{entry.label}</dt>
-							<dd>{entry.long}</dd>
-						</div>
+			<Section title="Key concepts">
+				<TermList items={Object.entries(CONCEPTS).map(([key, entry]) => ({ id: key, label: entry.label, body: entry.long }))} />
+			</Section>
+
+			<Section title="Read next">
+				<ul className="product__next">
+					{PRODUCT_SURFACES.filter((surface) => surface.id !== "help").map((surface) => (
+						<li key={surface.id}>
+							<button className="product__link" type="button" onClick={() => onSelect(surface.id)}>
+								{surface.label}
+							</button>
+						</li>
 					))}
-				</dl>
-			</section>
-
-			<section className="product-section">
-				<div className="product-link-row">
-					<button className="text-button" type="button" onClick={() => onSelect("security")}>
-						<MaterialIcon size={16}>error_outline</MaterialIcon> Security &amp; Safety
-					</button>
-					<button className="text-button" type="button" onClick={() => onSelect("data")}>
-						<MaterialIcon size={16}>folder</MaterialIcon> Data Handling
-					</button>
-					<button className="text-button" type="button" onClick={() => onSelect("usage")}>
-						<MaterialIcon size={16}>edit</MaterialIcon> Responsible Use
-					</button>
-					<button className="text-button" type="button" onClick={() => onSelect("about")}>
-						<MaterialIcon size={16}>info</MaterialIcon> About Tracer
-					</button>
-				</div>
-			</section>
+				</ul>
+			</Section>
 		</>
 	);
 }
@@ -162,62 +142,48 @@ function HelpSurface({ onSelect }) {
 function AboutSurface() {
 	return (
 		<>
-			<section className="product-section product-about-head">
-				<span className="product-about-mark">
-					<TracerSymbol size={34} />
-				</span>
-				<div>
-					<h3>Tracer</h3>
-					<p className="product-lead">{PRODUCT_TAGLINE}</p>
-				</div>
-			</section>
+			<Section>
+				<p className="product__lead">{PRODUCT_TAGLINE}.</p>
+				<p>{PRODUCT_ONE_LINER}</p>
+			</Section>
 
-			<section className="product-section">
-				<p className="product-lead">{PRODUCT_ONE_LINER}</p>
-			</section>
+			<Section title="Core workflow">
+				<Flow>{CORE_STORY_FLOW}</Flow>
+				<ModelList />
+			</Section>
 
-			<section className="product-section">
-				<h3>Core workflow</h3>
-				<p className="product-flow">{CORE_STORY_FLOW}</p>
-				<ModelGrid />
-			</section>
-
-			<section className="product-section">
-				<h3>Signature verification workflow</h3>
-				<p className="product-flow">Edit → Snapshot → Impact → Drift → Rehearse → Contract Check → Verify → Proof</p>
+			<Section title="Signature verification workflow">
+				<Flow>{VERIFICATION_FLOW_TEXT}</Flow>
 				<WorkflowProgression label="Verification workflow" workflow={VERIFICATION_WORKFLOW} />
-			</section>
+			</Section>
 
-			<section className="product-section">
-				<h3>Why snapshots exist</h3>
-				<p className="product-note">{CONCEPTS.snapshot.long}</p>
-			</section>
+			<Section title="Why snapshots exist">
+				<p>{CONCEPTS.snapshot.long}</p>
+			</Section>
 
-			<section className="product-section">
-				<h3>What Verification Proof means</h3>
-				<p className="product-note">{CONCEPTS.proof.long}</p>
-				<p className="product-note">{CONCEPTS.stale.long}</p>
-			</section>
+			<Section title="What Verification Proof means">
+				<p>{CONCEPTS.proof.long}</p>
+				<p>{CONCEPTS.stale.long}</p>
+			</Section>
 
-			<section className="product-section">
-				<h3>Execution versus verification</h3>
-				<div className="product-split">
-					<article>
-						<h4>Execution</h4>
-						<p>
-							Sending a request through the normal pipeline. It answers “what did this endpoint return just now?” and records a
-							redacted history entry and passport.
-						</p>
-					</article>
-					<article>
-						<h4>Verification</h4>
-						<p>
-							Combining snapshot identity, environment drift, rehearsal outcome, and contract compatibility into a keyed, tamper-evident record. It
+			<Section title="Execution and verification">
+				<dl className="product__terms">
+					<div className="product__term">
+						<dt>Execution</dt>
+						<dd>
+							Sending a request through the normal pipeline. It answers “what did this endpoint return just now?” and records a redacted history
+							entry and passport.
+						</dd>
+					</div>
+					<div className="product__term">
+						<dt>Verification</dt>
+						<dd>
+							Combining snapshot identity, environment drift, rehearsal outcome and contract compatibility into a keyed, tamper-evident record. It
 							answers “can I treat this exact state as known-good?” and never claims more than the evidence it cites.
-						</p>
-					</article>
-				</div>
-			</section>
+						</dd>
+					</div>
+				</dl>
+			</Section>
 		</>
 	);
 }
@@ -225,24 +191,15 @@ function AboutSurface() {
 function SecuritySurface() {
 	return (
 		<>
-			<section className="product-section">
-				<p className="product-lead">
-					How Tracer executes requests and what it does to keep a send bounded, secret-safe, and profile-scoped.
-				</p>
-			</section>
-			<section className="product-section">
-				<ul className="product-fact-list">
-					{SECURITY_FACTS.map((fact) => (
-						<li key={fact.id}>
-							<strong>{fact.title}</strong>
-							<p>{fact.body}</p>
-						</li>
-					))}
-				</ul>
-			</section>
-			<section className="product-section">
-				<p className="product-note product-note-strong">{SECURITY_NOTE}</p>
-			</section>
+			<Section>
+				<p className="product__lead">How Tracer runs requests, and what it does to keep a send bounded, secret-safe and profile-scoped.</p>
+			</Section>
+			<Section title="Safeguards">
+				<TermList items={SECURITY_FACTS.map((fact) => ({ id: fact.id, label: fact.title, body: fact.body }))} />
+			</Section>
+			<Section>
+				<p className="product__note">{SECURITY_NOTE}</p>
+			</Section>
 		</>
 	);
 }
@@ -250,34 +207,25 @@ function SecuritySurface() {
 function DataSurface() {
 	return (
 		<>
-			<section className="product-section">
-				<p className="product-lead">What Tracer stores, and what it deliberately leaves out.</p>
-			</section>
-			<section className="product-section">
-				<h3>Stored categories</h3>
-				<dl className="product-concept-list">
-					{DATA_CATEGORIES.map((category) => (
-						<div className="product-concept" key={category.id}>
-							<dt>{category.label}</dt>
-							<dd>{category.body}</dd>
-						</div>
-					))}
-				</dl>
-			</section>
-			<section className="product-section">
-				<h3>Minimization in practice</h3>
-				<ul className="product-bullet-list">
+			<Section>
+				<p className="product__lead">What Tracer stores, and what it leaves out on purpose.</p>
+			</Section>
+			<Section title="Stored categories">
+				<TermList items={DATA_CATEGORIES} />
+			</Section>
+			<Section title="Minimization in practice">
+				<ul className="product__checks">
 					{DATA_MINIMIZATION.map((item) => (
 						<li key={item}>
-							<MaterialIcon size={14}>check</MaterialIcon>
+							<Check aria-hidden="true" className="product__check" size={14} strokeWidth={1.75} />
 							<span>{item}</span>
 						</li>
 					))}
 				</ul>
-			</section>
-			<section className="product-section">
-				<p className="product-note product-note-strong">{DATA_NOTE}</p>
-			</section>
+			</Section>
+			<Section>
+				<p className="product__note">{DATA_NOTE}</p>
+			</Section>
 		</>
 	);
 }
@@ -285,22 +233,15 @@ function DataSurface() {
 function UsageSurface() {
 	return (
 		<>
-			<section className="product-section">
-				<p className="product-lead">Tracer sends real HTTP requests. These are the practical rules for using it.</p>
-			</section>
-			<section className="product-section">
-				<ul className="product-fact-list">
-					{USAGE_TERMS.map((term) => (
-						<li key={term.id}>
-							<strong>{term.title}</strong>
-							<p>{term.body}</p>
-						</li>
-					))}
-				</ul>
-			</section>
-			<section className="product-section">
-				<p className="product-note product-note-strong">{USAGE_NOTE}</p>
-			</section>
+			<Section>
+				<p className="product__lead">Tracer sends real HTTP requests. These are the practical rules for using it.</p>
+			</Section>
+			<Section title="Rules">
+				<TermList items={USAGE_TERMS.map((term) => ({ id: term.id, label: term.title, body: term.body }))} />
+			</Section>
+			<Section>
+				<p className="product__note">{USAGE_NOTE}</p>
+			</Section>
 		</>
 	);
 }
@@ -321,44 +262,62 @@ const SURFACE_TITLE = {
 	usage: "Responsible Use",
 };
 
-// The product information dialog. `initialSurface` lets the Help menu open a
-// specific page while keeping one accessible dialog and one focus contract.
-// The roving tab keyboard contract is owned here, not by the caller.
+// `initialSurface` lets the Help menu open one section directly. The section
+// nav is a vertical tablist; this component owns its roving-tab keyboard
+// contract instead of taking it as a prop.
 export function ProductDialog({ initialSurface = "help", onClose }) {
-	const [surface, setSurface] = useState(initialSurface);
-	const tabs = useRovingTabs();
-	const Body = SURFACE_BODY[surface] ?? HelpSurface;
-	const title = SURFACE_TITLE[surface] ?? "Getting Started";
+	const [surface, setSurface] = useState(SURFACE_BODY[initialSurface] ? initialSurface : "help");
+	const tabs = useRovingTabs({ orientation: "vertical" });
+	const Body = SURFACE_BODY[surface];
+	const title = SURFACE_TITLE[surface];
+	const tabId = (id) => `product-tab-${id}`;
+	const readingRef = useRef(null);
+
+	// A new section starts at its top, not at the scroll position of the last one.
+	useEffect(() => {
+		readingRef.current?.closest(".overlay__body")?.scrollTo?.(0, 0);
+	}, [surface]);
+
 	return (
-		<Modal className="product-modal" label={`Tracer — ${title}`} onClose={onClose}>
-			<section className="form-dialog product-dialog">
-				<header className="product-header">
-					<div className="product-header-brand">
-						<span className="brand-mark">
-							<TracerSymbol size={22} />
-						</span>
-						<div>
-							<p className="eyebrow">Tracer</p>
-							<h2>{title}</h2>
+		<FullscreenView className="product" label={`Tracer — ${title}`} onClose={onClose}>
+			<DialogHeader description="Product guide" title={title} />
+			<DialogBody className="product__body" flush>
+				<div className="product__layout">
+					<nav aria-label="Guide" className="product__nav">
+						<div
+							aria-label="Product guide sections"
+							aria-orientation="vertical"
+							className="product__tabs"
+							ref={tabs.listRef}
+							role="tablist"
+							onKeyDown={tabs.onKeyDown}
+						>
+							{PRODUCT_SURFACES.map((item) => {
+								const selected = item.id === surface;
+								return (
+									<button
+										aria-selected={selected}
+										aria-controls="product-panel"
+										className="product__tab"
+										data-autofocus={selected ? true : undefined}
+										id={tabId(item.id)}
+										key={item.id}
+										role="tab"
+										tabIndex={selected ? 0 : -1}
+										type="button"
+										onClick={() => setSurface(item.id)}
+									>
+										{item.label}
+									</button>
+								);
+							})}
 						</div>
-					</div>
-					<button aria-label="Close product information" className="icon-button" data-autofocus type="button" onClick={onClose}>
-						<MaterialIcon size={18}>close</MaterialIcon>
-					</button>
-				</header>
-
-				<SurfaceTabs activeId={surface} onSelect={setSurface} tabsRef={tabs} />
-
-				<div className="product-content" role="tabpanel" tabIndex={0}>
-					<Body onSelect={setSurface} />
+					</nav>
+					<article aria-labelledby={tabId(surface)} className="product__reading" id="product-panel" ref={readingRef} role="tabpanel" tabIndex={0}>
+						<Body onSelect={setSurface} />
+					</article>
 				</div>
-
-				<footer>
-					<button className="primary-button" type="button" onClick={onClose}>
-						Close
-					</button>
-				</footer>
-			</section>
-		</Modal>
+			</DialogBody>
+		</FullscreenView>
 	);
 }

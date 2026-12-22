@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
+import { History } from "lucide-react";
+import { Button, EmptyState, Notice, Skeleton } from "../../shared/ui/index.js";
 import { workspaceApi } from "./workspace.api.js";
 
 const PAGE_SIZE = 25;
@@ -26,13 +27,20 @@ const ACTION_LABELS = {
 	"environment.updated": "Environment updated",
 	"environment.deleted": "Environment deleted",
 	"environment.restored": "Environment restored",
+	"globals.updated": "Global variables updated",
 };
 
 export function actionLabel(action) {
 	return ACTION_LABELS[action] ?? "Workspace change";
 }
 
-// Phase 24 — the workspace audit feed.
+function revisionText(entry) {
+	if (entry.previousRevision != null && entry.newRevision != null) return `Revision ${entry.previousRevision} to ${entry.newRevision}`;
+	if (entry.newRevision != null) return `Revision ${entry.newRevision}`;
+	return null;
+}
+
+// The workspace audit feed.
 //
 // Pure presentation over `GET /workspaces/:id/activity`. Entries are already
 // secret-redacted by the backend; this component renders only what the server
@@ -78,56 +86,67 @@ export function WorkspaceActivityPanel({ refreshToken = 0, workspaceId, onOpenVe
 	const canLoadMore = !loading && entries.length > 0 && entries.length < total && Boolean(oldest);
 
 	return (
-		<div className="workspace-activity">
-			{loading && <p className="kv-empty">Loading activity…</p>}
+		<div className="wsactivity" data-testid="workspace-activity">
+			{loading && <Skeleton label="Loading activity" lines={6} />}
 			{!loading && error && (
-				<p className="dialog-error" role="alert">
+				<Notice
+					action={
+						<Button size="sm" onClick={() => load()}>
+							Try again
+						</Button>
+					}
+					title="Could not load activity"
+					tone="fail"
+				>
 					{error}
-				</p>
+				</Notice>
 			)}
 			{!loading && !error && entries.length === 0 && (
-				<p className="kv-empty">No recorded activity in this workspace yet.</p>
+				<EmptyState icon={History} title="No activity yet">
+					Changes to members, collections and environments show here.
+				</EmptyState>
 			)}
 			{!loading && entries.length > 0 && (
-				<ol className="activity-list">
-					{entries.map((entry) => (
-						<li className="activity-entry" key={entry.id}>
-							<MaterialIcon size={18}>history</MaterialIcon>
-							<div className="activity-entry-body">
-								<strong>{actionLabel(entry.action)}</strong>
-								<p>{entry.summary}</p>
-								<small>
-									{entry.actorName}
-									{entry.previousRevision != null && entry.newRevision != null
-										? ` · revision ${entry.previousRevision} → ${entry.newRevision}`
-										: entry.newRevision != null
-											? ` · revision ${entry.newRevision}`
-											: ""}
-									{` · ${formatWhen(entry.createdAt)}`}
-								</small>
-								{onOpenVersions && (entry.targetType === "collection" || entry.targetType === "environment") && entry.targetId && (
-									<button
-										className="text-button"
-										type="button"
-										onClick={() => onOpenVersions({ resourceType: entry.targetType, resourceId: entry.targetId, revision: entry.newRevision })}
-									>
-										View versions
-									</button>
-								)}
-							</div>
-						</li>
-					))}
+				<ol className="wsactivity__list">
+					{entries.map((entry) => {
+						const revision = revisionText(entry);
+						const linkable =
+							onOpenVersions && (entry.targetType === "collection" || entry.targetType === "environment") && entry.targetId;
+						return (
+							<li className="wsactivity__entry" key={entry.id}>
+								<span aria-hidden="true" className="wsactivity__dot" />
+								<div className="wsactivity__body">
+									<p className="wsactivity__title">{actionLabel(entry.action)}</p>
+									{entry.summary && <p className="wsactivity__summary">{entry.summary}</p>}
+									<p className="wsactivity__meta">
+										<span>{entry.actorName}</span>
+										{revision && <span className="num">{revision}</span>}
+										<time className="num" dateTime={entry.createdAt ?? undefined}>
+											{formatWhen(entry.createdAt)}
+										</time>
+									</p>
+									{linkable && (
+										<Button
+											className="wsactivity__link"
+											size="sm"
+											variant="ghost"
+											onClick={() => onOpenVersions({ resourceType: entry.targetType, resourceId: entry.targetId, revision: entry.newRevision })}
+										>
+											View versions
+										</Button>
+									)}
+								</div>
+							</li>
+						);
+					})}
 				</ol>
 			)}
 			{canLoadMore && (
-				<button
-					className="button"
-					disabled={loadingMore}
-					type="button"
-					onClick={() => load(oldest)}
-				>
-					{loadingMore ? "Loading…" : "Load older activity"}
-				</button>
+				<div className="wsactivity__more">
+					<Button pending={loadingMore} size="sm" onClick={() => load(oldest)}>
+						Load older activity
+					</Button>
+				</div>
 			)}
 		</div>
 	);

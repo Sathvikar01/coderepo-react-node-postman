@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { classifyResourceEvent, isOwnSessionEvent, RESOURCE_EVENT } from "./event-reconciliation.js";
+import { classifyResourceEvent, isOwnSessionEvent, remoteUpdateText, RESOURCE_EVENT } from "./event-reconciliation.js";
 
 const ORIGIN = "session-11111111";
 const OTHER_SESSION = "session-22222222";
@@ -90,5 +90,38 @@ describe("event/response ordering", () => {
 		const event = collectionEvent({ originClientId: OTHER_SESSION, revision: 9, actorName: "Jordan" });
 		const decision = classifyResourceEvent(event, { clientOrigin: ORIGIN, dirty: true });
 		expect(decision).toBe(RESOURCE_EVENT.NOTICE);
+	});
+});
+
+describe("events that come again after a reload", () => {
+	const event = { action: "collection.updated", resourceId: "c1", originClientId: "other", revision: 4 };
+	test("a revision that is already on the screen is not news", () => {
+		expect(classifyResourceEvent(event, { clientOrigin: "me", seen: 4 })).toBe(RESOURCE_EVENT.IGNORE);
+		expect(classifyResourceEvent(event, { clientOrigin: "me", dirty: true, seen: 9 })).toBe(RESOURCE_EVENT.IGNORE);
+	});
+	test("a newer or unknown revision still is", () => {
+		expect(classifyResourceEvent(event, { clientOrigin: "me", seen: 3 })).toBe(RESOURCE_EVENT.APPLY);
+		expect(classifyResourceEvent(event, { clientOrigin: "me", dirty: true, seen: 0 })).toBe(RESOURCE_EVENT.NOTICE);
+		expect(classifyResourceEvent({ ...event, revision: null }, { clientOrigin: "me", seen: 9 })).toBe(RESOURCE_EVENT.APPLY);
+	});
+});
+
+describe("remoteUpdateText", () => {
+	const event = { action: "environment.updated", actorName: "Sam", revision: 3 };
+	const fresh = { name: "Local", revision: 3 };
+
+	test("names the person, the item and its version", () => {
+		expect(remoteUpdateText(event, 2, fresh)).toBe("Sam updated Local · v3.");
+		expect(remoteUpdateText({ ...event, action: "collection.restored", actorName: null }, 2, fresh)).toBe("A collaborator updated Local · v3.");
+	});
+
+	test("says nothing for an item that was not on screen or that is gone", () => {
+		expect(remoteUpdateText(event, undefined, fresh)).toBeNull();
+		expect(remoteUpdateText(event, 0, fresh)).toBeNull();
+		expect(remoteUpdateText(event, 2, undefined)).toBeNull();
+	});
+
+	test("says nothing for a new item", () => {
+		expect(remoteUpdateText({ ...event, action: "environment.created" }, 2, fresh)).toBeNull();
 	});
 });

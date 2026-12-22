@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const CDP = process.env.TRACER_CDP_URL || "http://127.0.0.1:9222";
+const CDP = process.env.CDP_URL ?? process.env.TRACER_CDP_URL ?? "http://127.0.0.1:9222";
 const APP = process.env.TRACER_APP_URL || "http://127.0.0.1:3000";
 const OUTPUT = process.env.TRACER_CHANGE_SAFETY_OUTPUT || "output/change-safety-e2e";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -110,39 +110,46 @@ async function clickText(selector, text, label = text) {
 	await retry(() => evaluate(expression), "click " + label, 10000);
 }
 
-async function selectMenu(label, optionText) {
-	await click('[role="combobox"][aria-label="' + label + '"]', label);
-	await clickText('.select-menu-list [role="option"]', optionText, label + ' -> ' + optionText);
-	await waitFor(
-		'(() => { const node=document.querySelector(' + JSON.stringify('[role="combobox"][aria-label="' + label + '"]') + '); return Boolean(node && node.textContent.replace(/\\s+/g, " ").includes(' + JSON.stringify(optionText) + ')); })()',
-		label + ' selected ' + optionText,
+// Change Safety pickers are native <select> elements labelled by their Field label.
+// `optionPattern` is a RegExp source matched against the option text.
+async function selectNative(fieldLabel, optionPattern, label = fieldLabel) {
+	const expression =
+		"(() => { const root = document.querySelector('[data-testid=change-safety]'); if (!root) return false; const field = [...root.querySelectorAll('label')].find((node) => node.textContent.replace(/\\s+/g, ' ').trim() === " +
+		JSON.stringify(fieldLabel) +
+		"); const select = field && document.getElementById(field.htmlFor); if (!(select instanceof HTMLSelectElement) || select.disabled) return false; const pattern = new RegExp(" +
+		JSON.stringify(optionPattern) +
+		"); const option = [...select.options].find((item) => !item.disabled && pattern.test(item.textContent.trim())); if (!option) return false; if (select.value !== option.value) { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value); select.dispatchEvent(new Event('change', { bubbles: true })); } return true; })()";
+	await retry(() => evaluate(expression), "select " + label, 10000);
+	await waitFor(selectedMatches(fieldLabel, optionPattern), label + " selected");
+}
+
+function selectedMatches(fieldLabel, optionPattern) {
+	return (
+		"(() => { const root = document.querySelector('[data-testid=change-safety]'); const field = root && [...root.querySelectorAll('label')].find((node) => node.textContent.replace(/\\s+/g, ' ').trim() === " +
+		JSON.stringify(fieldLabel) +
+		"); const select = field && document.getElementById(field.htmlFor); return Boolean(select && select.selectedOptions[0] && new RegExp(" +
+		JSON.stringify(optionPattern) +
+		").test(select.selectedOptions[0].textContent.trim())); })()"
 	);
 }
 
-async function selectPreviousRevision() {
-	await click('[role="combobox"][aria-label="Baseline revision"]', "Baseline revision");
-	const selected = await retry(
-		async () => {
-			const label = await evaluate(
-				"(() => { const options=[...document.querySelectorAll('.select-menu-list [role=option]')].map((node)=>({ node, label: node.querySelector('span')?.textContent.trim() || '', revision: Number((node.querySelector('span')?.textContent.match(/Revision v(\\d+)/) || [])[1]) })).filter((item)=>Number.isInteger(item.revision)); if (options.length < 2) return ''; options.sort((a,b)=>a.revision-b.revision); const choice=options[0]; choice.node.focus(); choice.node.click(); return choice.label; })()",
-			);
-			return label || null;
-		},
-		"select oldest saved revision",
-		10000,
-	);
-	await waitFor(
-		'(() => document.querySelector(\'[role="combobox"][aria-label="Baseline revision"]\')?.textContent.trim().includes(' + JSON.stringify(selected) + '))()',
-		"oldest saved revision selected",
-	);
-	return selected;
+// Steps are collapsible; open one when its panel is needed.
+async function openStep(id) {
+	const expression =
+		"(() => { const head = document.querySelector('[data-testid=change-safety-step][data-step=" +
+		id +
+		"] .csafe__step-head, [data-testid=change-safety-step][data-step=" +
+		id +
+		"] button[aria-expanded]'); if (!head) return false; if (head.getAttribute('aria-expanded') !== 'true') head.click(); return true; })()";
+	await retry(() => evaluate(expression), "open step " + id, 10000);
+	await waitFor("document.querySelector('[data-testid=change-safety-step][data-step=" + id + "] button[aria-expanded]')?.getAttribute('aria-expanded') === 'true'", "step " + id + " open");
 }
 
 async function setInput(selector, value) {
 	const expression =
 		"(() => { const node = document.querySelector(" +
 		JSON.stringify(selector) +
-		"); if (!node) return false; const proto = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set; if (!setter) return false; setter.call(node, " +
+		"); if (!node) return false; const proto = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : node instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype; const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set; if (!setter) return false; setter.call(node, " +
 		JSON.stringify(value) +
 		"); node.dispatchEvent(new Event('input', { bubbles: true })); node.dispatchEvent(new Event('change', { bubbles: true })); return true; })()";
 	if (!(await evaluate(expression))) throw new Error("Could not set " + selector);
@@ -170,7 +177,7 @@ async function dialogOverflow(selector) {
 	const expression =
 		"(() => { const node = document.querySelector(" +
 		JSON.stringify(selector) +
-		"); if (!node) return null; const box = node.getBoundingClientRect(); const offenders = [...node.querySelectorAll('*')].filter((el) => { const rect = el.getBoundingClientRect(); return rect.width > 0 && rect.right > box.right + 2; }).slice(0,5).map((el) => ({ tag: el.tagName, cls: typeof el.className === 'string' ? el.className : '', over: Math.round(el.getBoundingClientRect().right - box.right) })); return { scroll: node.scrollWidth - node.clientWidth, offenders }; })()";
+		"); if (!node) return null; const host = getComputedStyle(node).display === 'contents' ? (node.closest('dialog') ?? node.parentElement) : node; const box = host.getBoundingClientRect(); const offenders = [...host.querySelectorAll('*')].filter((el) => { const rect = el.getBoundingClientRect(); return rect.width > 0 && rect.right > box.right + 2; }).slice(0,5).map((el) => ({ tag: el.tagName, cls: typeof el.className === 'string' ? el.className : '', over: Math.round(el.getBoundingClientRect().right - box.right) })); return { scroll: host.scrollWidth - host.clientWidth, offenders }; })()";
 	return evaluate(expression);
 }
 
@@ -192,8 +199,8 @@ await call("Log.enable");
 await viewport(1440);
 await call("Page.navigate", { url: APP });
 
-await waitFor('document.querySelector("#workspace-email") !== null || document.querySelector(".app-shell") !== null', "app shell");
-if (await evaluate('document.querySelector(".app-shell") !== null')) {
+await waitFor('document.querySelector("#workspace-email") !== null || document.querySelector("[data-testid=app-shell]") !== null', "app shell");
+if (await evaluate('document.querySelector("[data-testid=app-shell]") !== null')) {
 	await evaluate("localStorage.clear(); sessionStorage.clear(); true");
 	await call("Page.navigate", { url: APP });
 	await waitFor('document.querySelector("#workspace-email") !== null', "login screen");
@@ -201,40 +208,41 @@ if (await evaluate('document.querySelector(".app-shell") !== null')) {
 
 await setInput("#workspace-email", "alex.morgan@example.test");
 await setInput("#workspace-password", "password123");
-await evaluate('document.querySelector(".workspace-login-card form").requestSubmit(); true');
+await evaluate('document.querySelector("[data-testid=sign-in] form").requestSubmit(); true');
 await waitFor('[...document.querySelectorAll("button")].some((node) => node.getAttribute("aria-label")?.startsWith("Continue as"))', "profile picker");
 await click('[aria-label^="Continue as"]', "profile");
-await waitFor('document.querySelector(".app-shell") !== null', "workspace");
+await waitFor('document.querySelector("[data-testid=app-shell]") !== null', "workspace");
 pass("login -> profile -> workspace");
 
-await click('[aria-label="Open collections"]', "Collections rail command");
-await clickText(".tree-row .tree-label", "Orders API", "Orders API collection");
+await evaluate("(() => { const node = document.querySelector('[data-testid=rail-collections]'); if (node && node.getAttribute('aria-current') !== 'true') node.click(); return true; })()");
+await waitFor("document.querySelector('[data-testid=rail-collections]')?.getAttribute('aria-current') === 'true'", "Collections panel");
+await clickText("[data-testid=tree-row] [data-testid=tree-label]", "Orders API", "Orders API collection");
 await waitFor(
-	'[...document.querySelectorAll(".tree-row .tree-label")].some((node)=>node.textContent.replace(/\\s+/g," ").trim().includes("Create order"))',
+	'[...document.querySelectorAll("[data-testid=tree-row] [data-testid=tree-label]")].some((node)=>node.textContent.replace(/\\s+/g," ").trim().includes("Create order"))',
 	"Create order visible",
 );
-await clickText(".tree-row .tree-label", "Create order", "Create order request");
-await waitFor('document.querySelector(".request-name-input")?.value === "Create order"', "Create order request builder");
+await clickText("[data-testid=tree-request] [data-testid=tree-label]", "Create order", "Create order request");
+await waitFor('document.querySelector("[data-testid=request-name]")?.value === "Create order"', "Create order request builder");
 
-await clickText(".request-builder button", "Headers", "Headers tab");
-await waitFor('document.querySelector(\'.kv-editor[aria-label="Headers"]\') !== null', "Headers editor");
+await clickText("[data-testid=request-builder] [role=tab]", "Headers", "Headers tab");
+await waitFor('document.querySelector(\'[data-testid=kv-editor][aria-label="Headers"]\') !== null', "Headers editor");
 const contentTypeValue = await evaluate(
-	`(() => { const editor=document.querySelector('.kv-editor[aria-label="Headers"]'); const keys=[...editor.querySelectorAll('input[placeholder="Key"]')].map((node)=>node.value); const values=[...editor.querySelectorAll('input[placeholder="Value"]')].map((node)=>node.value); const index=keys.indexOf("Content-Type"); return index >= 0 ? { index, value: values[index] } : null; })()`,
+	`(() => { const editor=document.querySelector('[data-testid=kv-editor][aria-label="Headers"]'); const keys=[...editor.querySelectorAll('input[placeholder="Key"]')].map((node)=>node.value); const values=[...editor.querySelectorAll('input[placeholder="Value"]')].map((node)=>node.value); const index=keys.indexOf("Content-Type"); return index >= 0 ? { index, value: values[index] } : null; })()`,
 );
 if (!contentTypeValue || contentTypeValue.value !== "application/json") {
 	throw new Error("Expected seeded Content-Type=application/json header, got " + JSON.stringify(contentTypeValue));
 }
-const contentTypeValueSelector = '.kv-editor[aria-label="Headers"] input[aria-label="Value ' + (contentTypeValue.index + 1) + '"]';
+const contentTypeValueSelector = '[data-testid=kv-editor][aria-label="Headers"] input[aria-label="Value ' + (contentTypeValue.index + 1) + '"]';
 await setInput(contentTypeValueSelector, "application/json; charset=utf-8");
 await waitFor(
 	'document.querySelector(' + JSON.stringify(contentTypeValueSelector) + ')?.value === "application/json; charset=utf-8"',
 	"tracked existing header changed",
 );
-await waitFor('document.body.textContent.includes("Unsaved changes.")', "dirty saved request");
+await waitFor('document.querySelector("[data-testid=unsaved-hint]")?.textContent.includes("Unsaved changes")', "dirty saved request");
 
-await clickText(".request-title-row button", "Save", "Save request");
+await clickText("[data-testid=request-identity] button", "Save", "Save request");
 await waitFor(
-	'[...document.querySelectorAll(".toast")].some((node)=>node.textContent.includes("Request saved."))',
+	'[...document.querySelectorAll("[data-testid=toast]")].some((node)=>node.textContent.includes("Request saved."))',
 	"request saved through browser UI",
 );
 await waitFor('!document.body.textContent.includes("Unsaved changes.")', "saved draft clean");
@@ -242,53 +250,52 @@ pass("saved existing-header change created through the request UI");
 
 await call("Page.reload", { ignoreCache: true });
 await waitFor(
-	'document.readyState === "complete" && document.querySelector(".app-shell") !== null && document.querySelector(\'[aria-label="Open Change Safety"]\')?.getClientRects().length > 0',
+	'document.readyState === "complete" && document.querySelector("[data-testid=app-shell]") !== null && document.querySelector("[data-testid=open-change-safety]")?.getClientRects().length > 0',
 	"workspace and Verify rail command after saved change",
 );
-await click('[aria-label="Open Change Safety"]', "Verify rail command");
-await waitFor('document.querySelector(".change-safety-dialog") !== null', "Change Safety dialog");
-pass("Change Safety is reachable from the existing workbench rail");
+await click("[data-testid=open-change-safety]", "Verify a change command");
+await waitFor('document.querySelector("[data-testid=change-safety]") !== null', "Change Safety dialog");
+pass("Change Safety is reachable from the workbench header");
 
 await pressEscape();
-await waitFor('document.querySelector(".change-safety-dialog") === null', "Change Safety closes with Escape");
-const focusReturned = await evaluate('document.activeElement?.getAttribute("aria-label") === "Open Change Safety"');
+await waitFor('document.querySelector("[data-testid=change-safety]") === null', "Change Safety closes with Escape");
+const focusReturned = await evaluate('document.activeElement?.getAttribute("data-testid") === "open-change-safety"');
 if (!focusReturned) throw new Error("Focus did not return to Change Safety rail command");
 pass("Escape closes dialog and returns focus");
 
-await click('[aria-label="Open Change Safety"]', "Verify rail command");
-await waitFor('document.querySelector(".change-safety-dialog") !== null', "Change Safety dialog reopened");
-await selectMenu("Change Safety collection", "Orders API");
-await selectMenu("Baseline revision", "Revision v1");
-await selectMenu("Source environment", "Local");
-await selectMenu("Target environment", "Staging");
-await waitFor(
-	'document.querySelector(\'[role="combobox"][aria-label="Baseline revision"]\')?.textContent.trim().includes("Revision v1")',
-	"v1 baseline selection remains stable",
-);
+await click("[data-testid=open-change-safety]", "Verify a change command");
+await waitFor('document.querySelector("[data-testid=change-safety]") !== null', "Change Safety dialog reopened");
+await selectNative("Collection", "^Orders API\\b", "Change Safety collection");
+await selectNative("Baseline revision", "^v1(?!\\d)");
+await selectNative("Source environment", "^Local$");
+await selectNative("Target environment", "^Staging$");
+await waitFor(selectedMatches("Baseline revision", "^v1(?!\\d)"), "v1 baseline selection remains stable");
 pass("Change Safety collection, v1 baseline, source, and target selected through the browser");
 
-await click('.change-safety-mutation-toggle input', "Allow mutating requests");
-await waitFor('document.querySelector(".change-safety-mutation-toggle input")?.checked === true', "mutating rehearsal explicitly allowed");
+await click('[data-testid=change-safety-mutation] input[type=checkbox]', "Allow mutating requests");
+await waitFor('document.querySelector("[data-testid=change-safety-mutation] input[type=checkbox]")?.checked === true', "mutating rehearsal explicitly allowed");
 pass("mutating rehearsal requires and receives explicit browser confirmation");
 
-await clickText(".change-safety-dialog button", "Analyze saved change", "Analyze saved change");
+await clickText("[data-testid=change-safety] button", "Analyze change", "Analyze change");
 const analysisState = await retry(async () => {
 	const state = await evaluate(
-		"(() => { const button=[...document.querySelectorAll('.change-safety-dialog button')].find((node)=>node.textContent.includes('Analyz')); return { dialog: Boolean(document.querySelector('.change-safety-dialog')), error: document.querySelector('.change-safety-dialog .dialog-error')?.textContent.trim() || '', analyzeButton: button?.textContent.replace(/\\s+/g,' ').trim() || '', stages: [...document.querySelectorAll('.change-safety-stage')].map((node) => node.textContent.replace(/\\s+/g,' ').trim()), blockers: [...document.querySelectorAll('.change-safety-blockers p')].map((node)=>node.textContent.replace(/\\s+/g,' ').trim()) }; })()"
+		"(() => { const button=[...document.querySelectorAll('[data-testid=change-safety] button')].find((node)=>node.textContent.includes('Analyz')); const steps=[...document.querySelectorAll('[data-testid=change-safety-step]')]; return { dialog: Boolean(document.querySelector('[data-testid=change-safety]')), error: document.querySelector('[data-testid=change-safety] [data-testid=surface-error]')?.textContent.trim() || '', analyzeButton: button?.textContent.replace(/\\s+/g,' ').trim() || '', stages: steps.map((node) => node.textContent.replace(/\\s+/g,' ').trim()), stepIds: steps.map((node) => node.dataset.step), impact: (steps.find((node) => node.dataset.step === 'impact')?.textContent || '').replace(/\\s+/g,' ').trim(), blockers: [...document.querySelectorAll('[data-testid=change-safety] [aria-label=\"Rehearsal blockers\"] li')].map((node)=>node.textContent.replace(/\\s+/g,' ').trim()) }; })()"
 	);
 	if (state.error) throw new Error("Analysis failed: " + state.error);
-	if (state.stages.length === 5 && state.stages[0]?.includes("Impact") && state.stages[0]?.includes("affected")) return state;
+	if (state.stages.length === 8 && state.impact.includes("Impact") && state.impact.includes("affected")) return state;
 	throw new Error("Analysis not ready: " + JSON.stringify({ ...state, runtimeErrors: runtimeErrors.slice(-3) }));
 }, "Change Safety analysis", 15000);
 
-for (const label of ["Impact", "Environment drift", "Rehearsal", "Contract", "Proof"]) {
+const expectedSteps = ["edit", "snapshot", "impact", "drift", "rehearse", "contract", "verify", "proof"];
+if (analysisState.stepIds.join(",") !== expectedSteps.join(",")) throw new Error("Unexpected Change Safety steps: " + analysisState.stepIds.join(","));
+for (const label of ["Impact", "Drift", "Rehearse", "Contract", "Proof"]) {
 	if (!analysisState.stages.some((value) => value.includes(label))) throw new Error("Missing stage: " + label);
 }
-pass("backend analysis renders Impact -> Drift -> Rehearsal -> Contract -> Proof");
+pass("backend analysis renders Impact -> Drift -> Rehearse -> Contract -> Verify -> Proof");
 
 for (const width of [1440, 1024, 768, 375]) {
 	await viewport(width, width === 375 ? 760 : 900);
-	const overflow = await dialogOverflow(".change-safety-dialog");
+	const overflow = await dialogOverflow("[data-testid=change-safety]");
 	if (!overflow || overflow.scroll > 2 || overflow.offenders.length > 0) {
 		throw new Error("Change Safety overflow at " + width + ": " + JSON.stringify(overflow));
 	}
@@ -297,30 +304,33 @@ for (const width of [1440, 1024, 768, 375]) {
 await viewport(1440);
 pass("Change Safety is overflow-free at 375/768/1024/1440");
 
+// The Contract step is "done" only when no affected request has a missing or
+// out-of-date (bound to an older snapshot) contract.
 const contractBefore = await evaluate(
-	"([...document.querySelectorAll('.change-safety-stage')].find((node)=>node.textContent.includes('Contract'))?.textContent || '').replace(/\\s+/g,' ').trim()"
+	"(() => { const step = document.querySelector('[data-testid=change-safety-step][data-step=contract]'); return { state: step?.dataset.state || '', text: (step?.textContent || '').replace(/\\s+/g,' ').trim() }; })()"
 );
-if (!/0 missing/.test(contractBefore) || /[1-9][0-9]* bound to an older snapshot/.test(contractBefore)) {
-	await clickText(".change-safety-dialog button", "Generate contracts from source", "Generate contracts from source");
+if (contractBefore.state !== "done") {
+	await openStep("contract");
+	await clickText("[data-testid=change-safety-step][data-step=contract] button", "Generate contracts", "Generate contracts from source");
 	await retry(async () => {
 		const state = await evaluate(
-			"(() => ({ error: document.querySelector('.change-safety-dialog .dialog-error')?.textContent.trim() || '', notice: document.querySelector('.change-safety-contract-notice')?.textContent.trim() || '', contract: ([...document.querySelectorAll('.change-safety-stage')].find((node)=>node.textContent.includes('Contract'))?.textContent || '').replace(/\\s+/g,' ').trim() }))()"
+			"(() => { const step = document.querySelector('[data-testid=change-safety-step][data-step=contract]'); return { error: document.querySelector('[data-testid=change-safety] [data-testid=surface-error]')?.textContent.trim() || '', notice: step?.querySelector('.csafe__step-panel [role=status]')?.textContent.trim() || '', state: step?.dataset.state || '', contract: (step?.textContent || '').replace(/\\s+/g,' ').trim() }; })()"
 		);
 		if (state.error) throw new Error("Contract generation failed: " + state.error);
-		return state.notice && /0 missing/.test(state.contract) && /0 bound to an older snapshot/.test(state.contract) ? state : null;
+		return state.notice && state.state === "done" && !/[1-9][0-9]* missing/.test(state.contract) && !/[1-9][0-9]* out of date/.test(state.contract) ? state : null;
 	}, "contract generation", 45000);
 	pass("missing contract generated and published from source response");
 } else {
 	pass("affected request already has a current published contract");
 }
 
-await clickText(".change-safety-dialog button", "Run rehearsal & generate proof", "Run rehearsal");
+await clickText("[data-testid=change-safety] button", "Run rehearsal", "Run rehearsal");
 const complete = await retry(async () => {
 	const state = await evaluate(
-		"(() => ({ error: document.querySelector('.change-safety-dialog .dialog-error')?.textContent.trim() || '', proof: ([...document.querySelectorAll('.change-safety-stage')].find((node)=>node.textContent.includes('Proof'))?.textContent || '').replace(/\\s+/g,' ').trim(), openProof: [...document.querySelectorAll('.change-safety-dialog button')].some((node)=>!node.disabled && node.textContent.includes('Open Verification Proof')) }))()"
+		"(() => { const step = (id) => document.querySelector('[data-testid=change-safety-step][data-step=' + id + ']'); return { error: document.querySelector('[data-testid=change-safety] [data-testid=surface-error]')?.textContent.trim() || '', proofReady: step('proof')?.dataset.state === 'done', proof: ((step('verify')?.textContent || '') + ' ' + (step('proof')?.textContent || '')).replace(/\\s+/g,' ').trim(), openProof: [...document.querySelectorAll('[data-testid=change-safety] button')].some((node)=>!node.disabled && node.textContent.includes('Open verification proof')) }; })()"
 	);
 	if (state.error) throw new Error("Rehearsal/proof failed: " + state.error);
-	return state.openProof && !state.proof.includes("Not generated") ? state : null;
+	return state.openProof && state.proofReady ? state : null;
 }, "rehearsal and proof", 60000);
 if (!/VERIFIED|BLOCKED|NEEDS_REHEARSAL|UNKNOWN/.test(complete.proof)) {
 	throw new Error("Proof stage has no canonical backend state: " + complete.proof);
@@ -328,21 +338,22 @@ if (!/VERIFIED|BLOCKED|NEEDS_REHEARSAL|UNKNOWN/.test(complete.proof)) {
 await screenshot("change-safety-proof-ready-1440");
 pass("target rehearsal -> compatibility -> verification -> proof completes");
 
-await clickText(".change-safety-dialog button", "Open Verification Proof", "Open Verification Proof");
-await waitFor('document.querySelector(".verification-proof-dialog") !== null', "Verification Proof dialog");
+await clickText("[data-testid=change-safety] button", "Open verification proof", "Open verification proof");
+await waitFor('document.querySelector("[data-testid=verification-proof]") !== null', "Verification Proof dialog");
 const proofState = await retry(async () => {
 	const state = await evaluate(
-		"(() => ({ error: document.querySelector('.verification-proof-dialog .dialog-error')?.textContent.trim() || '', text: document.querySelector('.verification-proof-dialog')?.textContent.replace(/\\s+/g,' ').trim() || '' }))()"
+		"(() => ({ error: document.querySelector('[data-testid=verification-proof] [data-testid=surface-error]')?.textContent.trim() || '', reported: Boolean(document.querySelector('[data-testid=verification-proof] [data-testid=proof-status]')), text: document.querySelector('[data-testid=verification-proof]')?.textContent.replace(/\\s+/g,' ').trim() || '' }))()"
 	);
 	if (state.error) throw new Error("Generated proof verification failed: " + state.error);
-	return state.text.includes("Verification state") && state.text.includes("Report status") ? state : null;
+	// proof-status is the backend report status stamp; it renders only once a report exists.
+	return state.text.includes("Verification state") && state.reported ? state : null;
 }, "generated proof validation");
 if (!/VERIFIED|BLOCKED|NEEDS REHEARSAL|UNKNOWN/.test(proofState.text)) throw new Error("Proof dialog did not show a canonical verification state");
 await screenshot("verification-proof-generated-1440");
 pass("generated proof opens in the canonical Verification Proof surface");
 
 await viewport(375, 760);
-const proofOverflow = await dialogOverflow(".verification-proof-dialog");
+const proofOverflow = await dialogOverflow("[data-testid=verification-proof]");
 if (!proofOverflow || proofOverflow.scroll > 2 || proofOverflow.offenders.length > 0) {
 	throw new Error("Verification Proof overflow at 375px: " + JSON.stringify(proofOverflow));
 }

@@ -1,282 +1,271 @@
-import { useEffect, useState } from "react";
-import { Modal } from "../../shared/components/Modal.jsx";
-import { SelectMenu } from "../../shared/components/SelectMenu.jsx";
+import { useId, useMemo, useState } from "react";
+import { Plus, X } from "lucide-react";
+import {
+	Button,
+	Checkbox,
+	Dialog,
+	DialogBody,
+	DialogFooter,
+	DialogHeader,
+	Field,
+	IconButton,
+	Notice,
+	Select,
+	TextInput,
+} from "../../shared/ui/index.js";
+import { AuthFields } from "../requests/AuthFields.jsx";
+import { authOptions, defaultAuth } from "../requests/request-model.js";
+import { useVariables, VariableProvider } from "../variables/VariableInput.jsx";
 
-export function SaveRequestDialog({ busy = false, collections, error = "", onCancel, onSave, request }) {
-	const [collectionId, setCollectionId] = useState(collections[0]?._id ?? "");
-	const [folderId, setFolderId] = useState(request?.folderId ?? "");
-	const [name, setName] = useState(request?.name ?? "");
-	const collection = collections.find((item) => String(item._id) === String(collectionId));
-	const folders = collection?.folders ?? [];
-	useEffect(() => {
-		if (folderId && !folders.some((folder) => folder.id === folderId)) setFolderId("");
-	}, [collectionId, folderId, folders]);
+function FormError({ error }) {
+	if (!error) return null;
 	return (
-		<Modal
-			className="form-dialog-modal"
-			label="Save request"
-			onClose={() => {
-				if (!busy) onCancel();
-			}}
-		>
-			<section className="form-dialog">
-				<h2>Save request</h2>
-				<div className="form-dialog-body">
-					<div className="field-row">
-						<label htmlFor="save-name">Name</label>
-						<input id="save-name" maxLength={80} type="text" value={name} onChange={(event) => setName(event.target.value)} />
-					</div>
-					<div className="field-row">
-						<label htmlFor="save-collection">Collection</label>
-						<SelectMenu
-							ariaLabel="Target collection"
-							options={collections.map((item) => ({ value: item._id, label: item.name }))}
-							value={collectionId}
-							onChange={(value) => setCollectionId(value)}
-						/>
-					</div>
-					{folders.length > 0 && (
-						<div className="field-row">
-							<label htmlFor="save-folder">Folder</label>
-							<SelectMenu
-								ariaLabel="Target folder"
-								options={[
-									{ value: "", label: "Collection root" },
-									...folders.map((folder) => ({ value: folder.id, label: folder.name })),
-								]}
-								value={folderId}
-								onChange={(value) => setFolderId(value)}
+		<Notice title="That did not work" tone="fail">
+			{error}
+		</Notice>
+	);
+}
+
+const guard = (busy, onCancel) => () => {
+	if (!busy) onCancel();
+};
+
+const NEW = "\u0000new";
+
+export function SaveRequestDialog({ busy = false, collections, defaultCollectionId = null, error = "", onCancel, onSave, request }) {
+	const formId = `save-request-${useId().replaceAll(":", "")}`;
+	const start = collections.find((item) => item._id === defaultCollectionId) ?? collections[0] ?? null;
+	const [collectionId, setCollectionId] = useState(start?._id ?? NEW);
+	const [folderId, setFolderId] = useState(start?.folders?.some((folder) => folder.id === request?.folderId) ? request.folderId : "");
+	const [name, setName] = useState(request?.name ?? "");
+	const [collectionName, setCollectionName] = useState("");
+	const [folderName, setFolderName] = useState("");
+	const folders = collections.find((item) => item._id === collectionId)?.folders ?? [];
+	const newCollection = collectionId === NEW;
+	const newFolder = folderId === NEW;
+	const ready = Boolean(name.trim() && (!newCollection || collectionName.trim()) && (!newFolder || folderName.trim()));
+
+	return (
+		<Dialog size="sm" onClose={guard(busy, onCancel)}>
+			<DialogHeader title="Save request" />
+			<DialogBody>
+				<form
+					className="stack coldlg__form"
+					id={formId}
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (busy || !ready) return;
+						onSave({
+							name: name.trim(),
+							...(newCollection ? { collectionName: collectionName.trim() } : { collectionId }),
+							...(newFolder ? { folderName: folderName.trim() } : { folderId: folderId || null }),
+						});
+					}}
+				>
+					<Field label="Request name">
+						<TextInput data-autofocus maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+					</Field>
+					{collections.length > 0 && (
+						<Field label="Collection">
+							<Select
+								options={[...collections.map((item) => ({ value: item._id, label: item.name })), { value: NEW, label: "New collection…" }]}
+								value={collectionId}
+								onChange={(event) => {
+									setCollectionId(event.target.value);
+									setFolderId((current) => (current === NEW ? current : ""));
+								}}
 							/>
-						</div>
+						</Field>
 					)}
-					<p className="field-hint">
-						Saving writes to the current collection revision. If someone else changed the collection, Tracer keeps your draft
-						and offers to reload or save as a copy.
-					</p>
-					{error && (
-						<p className="dialog-error" role="alert">
-							{error}
-						</p>
+					{newCollection && (
+						<Field label="New collection name">
+							<TextInput maxLength={80} placeholder="Orders API" value={collectionName} onChange={(event) => setCollectionName(event.target.value)} />
+						</Field>
 					)}
-				</div>
-				<footer>
-					<button className="text-button" disabled={busy} type="button" onClick={onCancel}>
-						Cancel
-					</button>
-					<button
-						className="primary-button"
-						disabled={busy || !collectionId || !name.trim()}
-						type="button"
-						onClick={() => onSave({ collectionId, folderId: folderId || null, name: name.trim() })}
-					>
-						{busy ? "Saving…" : "Save"}
-					</button>
-				</footer>
-			</section>
-		</Modal>
+					<Field label="Folder">
+						<Select
+							options={[
+								{ value: "", label: "No folder" },
+								...folders.map((folder) => ({ value: folder.id, label: folder.name })),
+								{ value: NEW, label: "New folder…" },
+							]}
+							value={folderId}
+							onChange={(event) => setFolderId(event.target.value)}
+						/>
+					</Field>
+					{newFolder && (
+						<Field label="New folder name">
+							<TextInput maxLength={80} placeholder="Refunds" value={folderName} onChange={(event) => setFolderName(event.target.value)} />
+						</Field>
+					)}
+					<FormError error={error} />
+				</form>
+			</DialogBody>
+			<DialogFooter>
+				<Button disabled={busy} onClick={onCancel}>
+					Cancel
+				</Button>
+				<Button disabled={!ready} form={formId} pending={busy} type="submit" variant="primary">
+					Save request
+				</Button>
+			</DialogFooter>
+		</Dialog>
 	);
 }
 
 export function NewCollectionDialog({ busy = false, error = "", onCancel, onSubmit }) {
+	const formId = `new-collection-${useId().replaceAll(":", "")}`;
 	const [name, setName] = useState("");
 	const [description, setDescription] = useState("");
 	return (
-		<Modal
-			className="form-dialog-modal"
-			label="New collection"
-			onClose={() => {
-				if (!busy) onCancel();
-			}}
-		>
-			<section className="form-dialog">
-				<h2>New collection</h2>
-				<div className="form-dialog-body">
-					<div className="field-row">
-						<label htmlFor="collection-name">Name</label>
-						<input
-							autoFocus
-							id="collection-name"
-							maxLength={80}
-							type="text"
-							value={name}
-							onChange={(event) => setName(event.target.value)}
-						/>
-					</div>
-					<div className="field-row">
-						<label htmlFor="collection-description">Description</label>
-						<input
-							id="collection-description"
-							maxLength={1000}
-							type="text"
-							value={description}
-							onChange={(event) => setDescription(event.target.value)}
-						/>
-					</div>
-					<p className="field-hint">
-						Collection authentication can be added here later from a saved request or by inheriting at send time.
-					</p>
-					{error && (
-						<p className="dialog-error" role="alert">
-							{error}
-						</p>
-					)}
-				</div>
-				<footer>
-					<button className="text-button" disabled={busy} type="button" onClick={onCancel}>
-						Cancel
-					</button>
-					<button
-						className="primary-button"
-						disabled={busy || !name.trim()}
-						type="button"
-						onClick={() => onSubmit({ name: name.trim(), description })}
-					>
-						{busy ? "Creating…" : "Create"}
-					</button>
-				</footer>
-			</section>
-		</Modal>
+		<Dialog size="sm" onClose={guard(busy, onCancel)}>
+			<DialogHeader title="New collection" />
+			<DialogBody>
+				<form
+					className="stack coldlg__form"
+					id={formId}
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (!busy && name.trim()) onSubmit({ name: name.trim(), description });
+					}}
+				>
+					<Field label="Name">
+						<TextInput data-autofocus maxLength={80} placeholder="Orders API" value={name} onChange={(event) => setName(event.target.value)} />
+					</Field>
+					<Field hint="Shown at the top of the generated docs." label="Description" optional>
+						<TextInput maxLength={1000} value={description} onChange={(event) => setDescription(event.target.value)} />
+					</Field>
+					<FormError error={error} />
+				</form>
+			</DialogBody>
+			<DialogFooter>
+				<Button disabled={busy} onClick={onCancel}>
+					Cancel
+				</Button>
+				<Button disabled={!name.trim()} form={formId} pending={busy} type="submit" variant="primary">
+					Create collection
+				</Button>
+			</DialogFooter>
+		</Dialog>
 	);
 }
 
 export function RenameDialog({ busy = false, error = "", initialValue = "", label = "Rename", onCancel, onSubmit, title }) {
+	const formId = `rename-${useId().replaceAll(":", "")}`;
 	const [value, setValue] = useState(initialValue);
 	return (
-		<Modal
-			className="form-dialog-modal"
-			label={title}
-			onClose={() => {
-				if (!busy) onCancel();
-			}}
-		>
-			<section className="form-dialog">
-				<h2>{title}</h2>
-				<div className="form-dialog-body">
-					<div className="field-row">
-						<label htmlFor="rename-value">{label}</label>
-						<input
-							autoFocus
-							id="rename-value"
-							maxLength={80}
-							type="text"
-							value={value}
-							onChange={(event) => setValue(event.target.value)}
-						/>
-					</div>
-					{error && (
-						<p className="dialog-error" role="alert">
-							{error}
-						</p>
-					)}
-				</div>
-				<footer>
-					<button className="text-button" disabled={busy} type="button" onClick={onCancel}>
-						Cancel
-					</button>
-					<button
-						className="primary-button"
-						disabled={busy || !value.trim()}
-						type="button"
-						onClick={() => onSubmit(value.trim())}
-					>
-						{busy ? "Saving…" : "Save"}
-					</button>
-				</footer>
-			</section>
-		</Modal>
+		<Dialog size="sm" onClose={guard(busy, onCancel)}>
+			<DialogHeader title={title} />
+			<DialogBody>
+				<form
+					className="stack coldlg__form"
+					id={formId}
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (!busy && value.trim()) onSubmit(value.trim());
+					}}
+				>
+					<Field label={label}>
+						<TextInput data-autofocus maxLength={80} value={value} onChange={(event) => setValue(event.target.value)} />
+					</Field>
+					<FormError error={error} />
+				</form>
+			</DialogBody>
+			<DialogFooter>
+				<Button disabled={busy} onClick={onCancel}>
+					Cancel
+				</Button>
+				<Button disabled={!value.trim()} form={formId} pending={busy} type="submit" variant="primary">
+					Save
+				</Button>
+			</DialogFooter>
+		</Dialog>
 	);
 }
 
-
 const blankCollectionVariable = () => ({ id: crypto.randomUUID(), key: "", kind: "plain", value: "", enabled: true });
+
+const KIND_OPTIONS = [
+	{ value: "plain", label: "Value" },
+	{ value: "secretRef", label: "Secret" },
+];
 
 function CollectionVariablesEditor({ rows, onChange }) {
 	const update = (id, patch) => onChange(rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
 	return (
-		<div className="kv-editor">
-			{rows.map((row) => (
-				<div className="variable-row" key={row.id}>
-					<label className="kv-check compact">
-						<input aria-label="Variable enabled" checked={row.enabled} type="checkbox" onChange={(event) => update(row.id, { enabled: event.target.checked })} />
-					</label>
-					<input aria-label="Variable name" placeholder="name" value={row.key} onChange={(event) => update(row.id, { key: event.target.value })} />
-					<SelectMenu
-						ariaLabel="Variable kind"
-						options={[{ value: "plain", label: "Value" }, { value: "secretRef", label: "Secret reference" }]}
-						value={row.kind}
-						onChange={(kind) =>
-							update(row.id, kind === "plain" ? { kind, value: row.value ?? "", alias: undefined } : { kind, value: undefined, alias: row.alias ?? "" })
-						}
-					/>
-					<input
-						aria-label={row.kind === "plain" ? "Variable value" : "Secret alias"}
-						placeholder={row.kind === "plain" ? "value" : "alias"}
-						value={row.kind === "plain" ? (row.value ?? "") : (row.alias ?? "")}
-						onChange={(event) =>
-							update(row.id, row.kind === "plain" ? { value: event.target.value } : { alias: event.target.value })
-						}
-					/>
-					<button className="icon-button small" aria-label="Remove variable" type="button" onClick={() => onChange(rows.filter((item) => item.id !== row.id))}>
-						×
-					</button>
-				</div>
-			))}
-			<button className="text-button" type="button" onClick={() => onChange([...rows, blankCollectionVariable()])}>
-				Add variable
-			</button>
+		<div className="stack" style={{ "--gap": "var(--space-2)" }}>
+			{rows.length === 0 ? (
+				<p className="coldlg__hint">No collection variables. Requests in this collection can use them as {"{{name}}"}.</p>
+			) : (
+				<ul className="coldlg__vars" role="list">
+					{rows.map((row, index) => (
+						<li className="coldlg__var" key={row.id}>
+							<Checkbox
+								checked={row.enabled}
+								className="coldlg__var-check"
+								label={<span className="sr-only">{`Use variable ${row.key || index + 1}`}</span>}
+								onChange={(event) => update(row.id, { enabled: event.target.checked })}
+							/>
+							<TextInput
+								aria-label="Variable name"
+								className="coldlg__var-key"
+								code
+								placeholder="name"
+								size="sm"
+								value={row.key}
+								onChange={(event) => update(row.id, { key: event.target.value })}
+							/>
+							<Select
+								aria-label="Variable kind"
+								className="coldlg__var-kind"
+								options={KIND_OPTIONS}
+								size="sm"
+								value={row.kind}
+								onChange={(event) => {
+									const kind = event.target.value;
+									update(
+										row.id,
+										kind === "plain" ? { kind, value: row.value ?? "", alias: undefined } : { kind, value: undefined, alias: row.alias ?? "" },
+									);
+								}}
+							/>
+							<TextInput
+								aria-label={row.kind === "plain" ? "Variable value" : "Secret alias"}
+								className="coldlg__var-value"
+								code
+								placeholder={row.kind === "plain" ? "value" : "alias"}
+								size="sm"
+								value={row.kind === "plain" ? (row.value ?? "") : (row.alias ?? "")}
+								onChange={(event) => update(row.id, row.kind === "plain" ? { value: event.target.value } : { alias: event.target.value })}
+							/>
+							<IconButton
+								icon={X}
+								label={`Remove variable ${row.key || index + 1}`}
+								size="sm"
+								onClick={() => onChange(rows.filter((item) => item.id !== row.id))}
+							/>
+						</li>
+					))}
+				</ul>
+			)}
+			<div>
+				<Button icon={Plus} size="sm" variant="ghost" onClick={() => onChange([...rows, blankCollectionVariable()])}>
+					Add variable
+				</Button>
+			</div>
 		</div>
 	);
 }
 
+const AUTH_OPTIONS = authOptions({ inherit: false });
+
 function CollectionAuthEditor({ auth, onChange }) {
-	const setMode = (mode) =>
-		onChange(
-			mode === "bearer"
-				? { mode, tokenTemplate: "" }
-				: mode === "basic"
-					? { mode, usernameTemplate: "", passwordTemplate: "" }
-					: mode === "apiKey"
-						? { mode, key: "", valueTemplate: "", in: "header" }
-						: { mode: "none" },
-		);
 	return (
-		<div className="settings-grid">
-			<div className="field-row">
-				<label>Collection authentication</label>
-				<SelectMenu
-					ariaLabel="Collection authentication"
-					options={[
-						{ value: "none", label: "No auth" },
-						{ value: "bearer", label: "Bearer token" },
-						{ value: "basic", label: "Basic auth" },
-						{ value: "apiKey", label: "API key" },
-					]}
-					value={auth.mode}
-					onChange={setMode}
-				/>
-			</div>
-			{auth.mode === "bearer" && (
-				<input placeholder="{{token}}" value={auth.tokenTemplate ?? ""} onChange={(event) => onChange({ ...auth, tokenTemplate: event.target.value })} />
-			)}
-			{auth.mode === "basic" && (
-				<>
-					<input placeholder="{{username}}" value={auth.usernameTemplate ?? ""} onChange={(event) => onChange({ ...auth, usernameTemplate: event.target.value })} />
-					<input placeholder="{{password}}" value={auth.passwordTemplate ?? ""} onChange={(event) => onChange({ ...auth, passwordTemplate: event.target.value })} />
-				</>
-			)}
-			{auth.mode === "apiKey" && (
-				<>
-					<input placeholder="X-API-Key" value={auth.key ?? ""} onChange={(event) => onChange({ ...auth, key: event.target.value })} />
-					<input placeholder="{{api_key}}" value={auth.valueTemplate ?? ""} onChange={(event) => onChange({ ...auth, valueTemplate: event.target.value })} />
-					<SelectMenu
-						ariaLabel="API key placement"
-						options={[{ value: "header", label: "Header" }, { value: "query", label: "Query" }]}
-						value={auth.in ?? "header"}
-						onChange={(value) => onChange({ ...auth, in: value })}
-					/>
-				</>
-			)}
-			<p className="field-hint">Credential values must use variable references. Collection auth cannot inherit.</p>
+		<div className="stack">
+			<Field hint="A credential must be a reference to a variable, such as {{token}}." label="Type">
+				<Select options={AUTH_OPTIONS} value={auth.mode} onChange={(event) => onChange(defaultAuth(event.target.value))} />
+			</Field>
+			<AuthFields auth={auth} onChange={onChange} />
 		</div>
 	);
 }
@@ -284,40 +273,46 @@ function CollectionAuthEditor({ auth, onChange }) {
 export function CollectionSettingsDialog({ busy = false, collection, error = "", onCancel, onSave }) {
 	const [variables, setVariables] = useState(() => structuredClone(collection.variables ?? []));
 	const [auth, setAuth] = useState(() => structuredClone(collection.auth ?? { mode: "none" }));
+	const { scopeFor } = useVariables();
+	// The hints use the variables as edited here, also for a collection that is not active.
+	const variableScope = useMemo(() => ({ scope: scopeFor({ ...collection, variables }), scopeFor, onManage: null }), [scopeFor, collection, variables]);
+	const save = () =>
+		onSave({
+			variables: variables.map((row) => ({
+				id: row.id,
+				key: row.key.trim(),
+				kind: row.kind,
+				enabled: row.enabled,
+				...(row.kind === "plain" ? { value: row.value ?? "" } : { alias: row.alias?.trim() ?? "" }),
+			})),
+			auth,
+		});
 	return (
-		<Modal className="form-dialog-modal" label="Collection defaults" onClose={() => !busy && onCancel()}>
-			<section className="form-dialog">
-				<h2>{collection.name} defaults</h2>
-				<div className="form-dialog-body">
-					<h3>Variables</h3>
-					<CollectionVariablesEditor rows={variables} onChange={setVariables} />
-					<h3>Authentication</h3>
-					<CollectionAuthEditor auth={auth} onChange={setAuth} />
-					{error && <p className="dialog-error" role="alert">{error}</p>}
+		<Dialog size="md" onClose={guard(busy, onCancel)}>
+			<DialogHeader description="Requests in this collection use these unless they set their own." title={`${collection.name} defaults`} />
+			<DialogBody>
+				<div className="stack coldlg__settings" style={{ "--gap": "var(--space-6)" }}>
+					<section className="stack" style={{ "--gap": "var(--space-3)" }}>
+						<h3 className="section-title">Variables</h3>
+						<CollectionVariablesEditor rows={variables} onChange={setVariables} />
+					</section>
+					<section className="stack" style={{ "--gap": "var(--space-3)" }}>
+						<h3 className="section-title">Authentication</h3>
+						<VariableProvider value={variableScope}>
+							<CollectionAuthEditor auth={auth} onChange={setAuth} />
+						</VariableProvider>
+					</section>
+					<FormError error={error} />
 				</div>
-				<footer>
-					<button className="text-button" disabled={busy} type="button" onClick={onCancel}>Cancel</button>
-					<button
-						className="primary-button"
-						disabled={busy}
-						type="button"
-						onClick={() =>
-							onSave({
-								variables: variables.map((row) => ({
-									id: row.id,
-									key: row.key.trim(),
-									kind: row.kind,
-									enabled: row.enabled,
-									...(row.kind === "plain" ? { value: row.value ?? "" } : { alias: row.alias?.trim() ?? "" }),
-								})),
-								auth,
-							})
-						}
-					>
-						{busy ? "Saving…" : "Save defaults"}
-					</button>
-				</footer>
-			</section>
-		</Modal>
+			</DialogBody>
+			<DialogFooter>
+				<Button disabled={busy} onClick={onCancel}>
+					Cancel
+				</Button>
+				<Button pending={busy} variant="primary" onClick={save}>
+					Save defaults
+				</Button>
+			</DialogFooter>
+		</Dialog>
 	);
 }

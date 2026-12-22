@@ -1,12 +1,15 @@
+import { normalizeRequestUrl } from "../requests/request-url.js";
+
 export const MAX_TABS = 10;
+export const DEFAULT_REQUEST_NAME = "Untitled request";
 
 const EMPTY_REQUEST = () => ({
 	schemaVersion: 1,
 	id: crypto.randomUUID(),
 	folderId: null,
-	name: "Untitled request",
+	name: DEFAULT_REQUEST_NAME,
 	method: "GET",
-	urlTemplate: "http://127.0.0.1:8000/demo/v1/echo",
+	urlTemplate: "http://127.0.0.1:8000/demo/v1/examples/echo",
 	query: [],
 	headers: [],
 	body: { mode: "none" },
@@ -36,7 +39,7 @@ export function createDraftTab({
 	folderId = null,
 	request = null,
 } = {}) {
-	const definition = request ? structuredClone(request) : EMPTY_REQUEST();
+	const definition = request ? normalizeRequestUrl(structuredClone(request)) : EMPTY_REQUEST();
 	const scripts = definition.scripts ?? {};
 	definition.scripts = { preRequest: String(scripts.preRequest ?? ""), test: String(scripts.test ?? "") };
 	definition.assertions = Array.isArray(definition.assertions) ? definition.assertions : [];
@@ -85,7 +88,7 @@ export function workspaceReducer(state, action) {
 			}));
 		case "draft/saved":
 			return updateTab(state, action.tabId, (tab) => {
-				const savedRequest = structuredClone(action.request);
+				const savedRequest = normalizeRequestUrl(structuredClone(action.request));
 				const editedSinceSave =
 					action.savedDraftVersion !== undefined && tab.draftVersion !== action.savedDraftVersion;
 				return {
@@ -137,11 +140,15 @@ export function workspaceReducer(state, action) {
 					error: active ? tab.error : (action.result.error ?? null),
 				};
 			});
+		// This client saved the collection. `from` is the revision it saved on: a dirty
+		// tab with an older base has not seen a collaborator's change, so it keeps that
+		// base and its next save meets the server's 409.
 		case "collection/reconciled":
 			return {
 				...state,
 				tabs: state.tabs.map((tab) =>
-					tab.collectionId === action.collectionId
+					tab.collectionId === action.collectionId &&
+					(action.from === undefined || !tab.dirty || tab.collectionRevision === action.from)
 						? { ...tab, collectionName: action.name, collectionRevision: action.revision }
 						: tab,
 				),

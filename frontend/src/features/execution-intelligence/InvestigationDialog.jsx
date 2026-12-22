@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
-import { Modal } from "../../shared/components/Modal.jsx";
+import { Check, Circle, Download, FileInput, GitCompareArrows, HelpCircle, Play, RotateCcw, ScrollText, Square } from "lucide-react";
+import {
+	Badge,
+	Button,
+	DialogBody,
+	DialogFooter,
+	DialogHeader,
+	Field,
+	Notice,
+	Select,
+	Sheet,
+	Skeleton,
+	Spinner,
+} from "../../shared/ui/index.js";
 import { executionIntelligenceApi } from "./execution-intelligence.api.js";
 import {
 	boundaryLine,
@@ -22,18 +34,69 @@ import {
 } from "./investigation-model.js";
 import { investigationApi } from "./investigation.api.js";
 
-function StageTimeline({ job }) {
+// Model tones use the old banner words; map them to the design-system tones.
+const TONE = { success: "ok", warning: "warn", danger: "fail", info: "info", neutral: "neutral" };
+
+// Short classification badges for backend change labels. Only `verified_cause`
+// reads as causal; every other label says it is not proven.
+const CLASSIFICATION = {
+	verified_cause: { text: "Verified cause", tone: "info" },
+	leading_divergence: { text: "Not proven causal", tone: "neutral" },
+	correlated_change: { text: "Not proven causal", tone: "neutral" },
+	unverified: { text: "Not proven causal", tone: "neutral" },
+	not_replayable: { text: "Not replayable", tone: "neutral" },
+	inconclusive: { text: "Inconclusive", tone: "warn" },
+};
+
+const REPRODUCIBILITY = {
+	reproducible: { text: "Reproducible", tone: "ok" },
+	flaky: { text: "Flaky", tone: "warn" },
+	not_reproduced: { text: "Not reproduced", tone: "neutral" },
+	inconclusive: { text: "Inconclusive", tone: "warn" },
+};
+
+function classification(label) {
+	return CLASSIFICATION[label] ?? { text: "Not proven causal", tone: "neutral" };
+}
+
+function DeltaValues({ delta }) {
+	if (!delta) return null;
+	return (
+		<span className="investigation__values">
+			<code className="code">{delta.path ?? delta.id ?? "change"}</code>
+			<span className="muted">from</span>
+			<code className="code">{String(delta.before?.text ?? "—")}</code>
+			<span className="muted">to</span>
+			<code className="code">{String(delta.after?.text ?? "—")}</code>
+		</span>
+	);
+}
+
+function Question({ title, badge = null, children }) {
+	return (
+		<section className="investigation__question" data-testid="recorder-question">
+			<div className="investigation__question-head">
+				<h3 className="section-title">{title}</h3>
+				{badge}
+			</div>
+			{children}
+		</section>
+	);
+}
+
+function StageList({ job }) {
 	const reached = isRunning(job) ? INVESTIGATION_STAGES.findIndex((stage) => stage.id === job.stage) : INVESTIGATION_STAGES.length;
 	return (
-		<ol className="recorder-timeline">
+		<ol aria-label="Investigation stages" className="investigation__stages">
 			{INVESTIGATION_STAGES.map((stage, index) => {
 				const state = index < reached ? "done" : index === reached ? "active" : "todo";
 				return (
-					<li key={stage.id} className={`recorder-timeline-item ${state}`}>
-						<span className="recorder-timeline-dot" aria-hidden="true">
-							{state === "done" ? "✓" : ""}
+					<li aria-current={state === "active" ? "step" : undefined} className={`investigation__stage investigation__stage--${state}`} key={stage.id}>
+						<span aria-hidden="true" className="investigation__stage-mark">
+							{state === "done" ? <Check size={14} strokeWidth={2} /> : state === "active" ? <Spinner size={14} /> : <Circle size={10} strokeWidth={1.75} />}
 						</span>
 						<span>{stage.label}</span>
+						<span className="sr-only">{state === "done" ? "done" : state === "active" ? "in progress" : "not started"}</span>
 					</li>
 				);
 			})}
@@ -41,57 +104,46 @@ function StageTimeline({ job }) {
 	);
 }
 
-function QuestionCard({ title, badge, tone, children }) {
+function SetupView({ receipt, probeTarget, onProbeTargetChange }) {
 	return (
-		<section className={`recorder-card recorder-question${tone ? ` ${tone}` : ""}`}>
-			<h3>
-				{title}
-				{badge ? <span className={`cause-chip ${tone ?? ""}`}>{badge}</span> : null}
-			</h3>
-			{children}
-		</section>
-	);
-}
-
-function StartCard({ receipt, probeTarget, onProbeTargetChange, onStart, onOpenPassport, busy }) {
-	return (
-		<div className="recorder-stack">
-			<section className="recorder-card">
-				<h3>What will happen</h3>
-				<p className="field-hint">
-					Tracer replays a few safe changed variations of the failing request against your local demo or mock targets, then reports only what was
+		<div className="investigation__setup">
+			<section className="investigation__section">
+				<h3 className="section-title">What will happen</h3>
+				<p className="section-lede">
+					Tracer replays a few safe changed variations of the failing request against your local demo or mock targets. Then it reports only what was
 					experimentally verified as the cause. Request secrets stay redacted.
 				</p>
-				<p className="field-hint">Use mock mode for mutating requests — unsafe methods are never replayed against real targets.</p>
+				<p className="section-lede">Use mock mode for mutating requests. Unsafe methods are never replayed against real targets.</p>
 			</section>
-			<section className="recorder-card">
-				<h3>Failure predicate</h3>
-				<p>{receipt ? <code>{predicateLine(failurePredicateForReceipt(receipt))}</code> : <span className="kv-empty">Loading…</span>}</p>
-				<p className="field-hint">Derived from this run's recorded failure (assertion, response status, or outcome).</p>
-				<p className="field-hint">
-					Source run <code>{receipt ? shortId(receipt.executionId) : "—"}</code>
-				</p>
-				<div className="field-row">
-					<label htmlFor="investigation-probe-target">Probe target</label>
-					<select id="investigation-probe-target" value={probeTarget} onChange={(event) => onProbeTargetChange(event.target.value)}>
-						<option value="execution">Replay execution</option>
-						<option value="mock">Mock example</option>
-					</select>
-				</div>
+			<section className="investigation__section">
+				<h3 className="section-title">Failure predicate</h3>
+				<dl className="facts">
+					<dt>Predicate</dt>
+					<dd>
+						<code className="code">{predicateLine(failurePredicateForReceipt(receipt))}</code>
+					</dd>
+					<dt>Source run</dt>
+					<dd>
+						<code className="code">{shortId(receipt.executionId)}</code>
+					</dd>
+				</dl>
+				<p className="muted investigation__fine">Derived from this run's recorded failure (assertion, response status, or outcome).</p>
+				<Field label="Probe target">
+					<Select
+						options={[
+							{ value: "execution", label: "Replay execution" },
+							{ value: "mock", label: "Mock example" },
+						]}
+						value={probeTarget}
+						onChange={(event) => onProbeTargetChange(event.target.value)}
+					/>
+				</Field>
 			</section>
-			<div className="recorder-actions">
-				<button className="primary-button" type="button" onClick={onStart} disabled={Boolean(busy) || !receipt} data-autofocus>
-					{busy ? "Starting…" : "Start investigation"}
-				</button>
-				<button type="button" onClick={() => onOpenPassport(receipt?.executionId ?? null)} disabled={!receipt}>
-					Open passport
-				</button>
-			</div>
 		</div>
 	);
 }
 
-function ResultSections({ result, onOpenComparison, onOpenPassport, onOpenDraft, onExportCapsule, exportingCapsule }) {
+function Findings({ result, onOpenComparison, onOpenPassport, onOpenDraft, onExportCapsule, exportingCapsule }) {
 	const causes = verifiedCauseItems(result);
 	const unverified = unverifiedChangeItems(result);
 	const comparison = result?.comparison ?? null;
@@ -101,152 +153,199 @@ function ResultSections({ result, onOpenComparison, onOpenPassport, onOpenDraft,
 	const capsule = result?.reproductionCapsule ?? null;
 	const goodId = comparison?.baseExecutionId ?? boundary?.goodExecutionId ?? result?.goodExecutionId ?? null;
 	const hasComparison = Boolean(goodId && comparison?.candidateExecutionId);
+	const reproBadge = REPRODUCIBILITY[reproducibility?.classification] ?? null;
 
 	return (
-		<div className="recorder-stack">
-			<QuestionCard title="What happened?">
+		<div className="investigation__findings">
+			<Question title="What happened?">
 				<p>
-					<code>{predicateLine(result?.predicate)}</code>
+					<code className="code">{predicateLine(result?.predicate)}</code>
 				</p>
-				<p className="field-hint">{sanitizeEvidenceText(result?.summary?.text) || "Summary unavailable."}</p>
-			</QuestionCard>
+				<p className="section-lede">{sanitizeEvidenceText(result?.summary?.text) || "Summary unavailable."}</p>
+			</Question>
 
-			<QuestionCard title="When did it start?">
-				<p>{boundaryLine(boundary)}</p>
-				{boundary?.caveat ? <p className="field-hint">{sanitizeEvidenceText(boundary.caveat)}</p> : null}
-				{boundary?.resolved ? (
-					<p className="field-hint">
-						good <code>{shortId(boundary.goodExecutionId)}</code> → failing <code>{shortId(boundary.failingExecutionId ?? result?.failingExecutionId)}</code>
-					</p>
-				) : null}
-				<p className="field-hint">The regression boundary is chronological evidence only — it is not proof of cause.</p>
-			</QuestionCard>
-
-			<QuestionCard title="What changed?">
-				{comparison?.available && comparison.changes.length > 0 ? (
-					<ul className="recorder-deltas">
-						{comparison.changes.map((change, index) => (
-							<li key={`${change.category}:${change.path}:${index}`}>
-								<code>{change.path}</code> <span className="cause-chip">{change.category}</span>
-								{change.before?.text !== undefined || change.after?.text !== undefined ? (
-									<span className="field-hint">
-										{" "}
-										<code>{String(change.before?.text ?? "—")}</code> → <code>{String(change.after?.text ?? "—")}</code>
-									</span>
-								) : null}
-							</li>
-						))}
-					</ul>
-				) : (
-					<p className="kv-empty">{comparison?.available ? "No recorded input differed between the two runs." : (comparison?.unavailableReason ?? "Comparison unavailable.")}</p>
-				)}
-				<div className="recorder-actions">
-					<button type="button" disabled={!hasComparison} onClick={() => onOpenComparison(goodId, comparison?.candidateExecutionId ?? result?.failingExecutionId)}>
-						Open comparison
-					</button>
-					<button type="button" onClick={() => onOpenPassport(result?.failingExecutionId ?? null)}>
-						Open failing passport
-					</button>
-				</div>
-			</QuestionCard>
-
-			<QuestionCard title="What was experimentally verified to cause it?" badge="Verified cause" tone="verified">
+			<Question title="What was experimentally verified to cause it?" badge={<Badge tone="info">Verified cause</Badge>}>
 				{causes.length === 0 ? (
-					<p className="field-hint">
-						No change was experimentally verified as the cause. The differences underneath are correlated facts only — listed because they changed,
-						not because they were proven to drive the failure.
+					<p className="section-lede">
+						No change was experimentally verified as the cause. The differences underneath are correlated facts only — listed because they changed, not
+						because they were proven to drive the failure.
 					</p>
 				) : (
-					<ul className="recorder-deltas">
+					<ul className="rows investigation__evidence" data-testid="recorder-deltas">
 						{causes.map((entry, index) => (
-							<li key={entry.delta?.id ?? index}>
-								<p>
-									<code>
-										{entry.delta?.path ?? entry.delta?.id ?? "change"}: {String(entry.delta?.before?.text ?? "—")} → {String(entry.delta?.after?.text ?? "—")}
-									</code>
-								</p>
-								<p className="field-hint">{sanitizeEvidenceText(entry.evidenceSummary)}</p>
-								<p className="field-hint">
-									applied → {entry.evidence?.applied?.predicateMatched ? "failure reproduced" : "failure did not reproduce"}; reverted →{" "}
-									{entry.evidence?.reverted?.predicateMatched ? "failure persisted" : "failure disappeared"}
-									{entry.evidence?.reverted?.probeExecutionId ? ` (probe ${shortId(entry.evidence.reverted.probeExecutionId)})` : ""}
-								</p>
+							<li className="investigation__row" key={entry.delta?.id ?? index}>
+								<div className="investigation__row-head">
+									<DeltaValues delta={entry.delta} />
+									<Badge tone="info">Verified cause</Badge>
+								</div>
+								{entry.evidenceSummary && <p className="section-lede">{sanitizeEvidenceText(entry.evidenceSummary)}</p>}
+								<dl className="facts investigation__experiment">
+									<dt>Change applied</dt>
+									<dd>{entry.evidence?.applied?.predicateMatched ? "Failure reproduced" : "Failure did not reproduce"}</dd>
+									<dt>Change reverted</dt>
+									<dd>
+										{entry.evidence?.reverted?.predicateMatched ? "Failure persisted" : "Failure disappeared"}
+										{entry.evidence?.reverted?.probeExecutionId && (
+											<>
+												{" "}
+												<span className="muted">probe</span> <code className="code">{shortId(entry.evidence.reverted.probeExecutionId)}</code>
+											</>
+										)}
+									</dd>
+								</dl>
 							</li>
 						))}
 					</ul>
 				)}
-			</QuestionCard>
+			</Question>
 
-			<QuestionCard title="What remains unverified?" badge="Unverified differences" tone="unverified">
+			<Question title="What remains unverified?" badge={<Badge tone="neutral">Unverified differences</Badge>}>
 				{unverified.length === 0 ? (
-					<p className="kv-empty">Nothing else differed between the runs.</p>
+					<p className="muted">Nothing else differed between the runs.</p>
 				) : (
-					<ul className="recorder-deltas">
-						{unverified.map((entry, index) => (
-							<li key={entry.change?.id ?? index}>
-								<p>
-									<code>
-										{entry.change?.path ?? entry.change?.id ?? "change"}: {String(entry.change?.before?.text ?? "—")} → {String(entry.change?.after?.text ?? "—")}
-									</code>
-								</p>
-								<p className="field-hint">{changeLabel(entry.label)}</p>
-								{entry.reason ? <p className="field-hint">{sanitizeEvidenceText(entry.reason)}</p> : null}
+					<ul className="rows investigation__evidence" data-testid="recorder-deltas">
+						{unverified.map((entry, index) => {
+							const kind = classification(entry.label);
+							return (
+								<li className="investigation__row" key={entry.change?.id ?? index}>
+									<div className="investigation__row-head">
+										<DeltaValues delta={entry.change} />
+										<Badge tone={kind.tone}>{kind.text}</Badge>
+									</div>
+									<p className="muted">{changeLabel(entry.label)}</p>
+									{entry.reason && <p className="section-lede">{sanitizeEvidenceText(entry.reason)}</p>}
+								</li>
+							);
+						})}
+					</ul>
+				)}
+			</Question>
+
+			<Question title="When did it start?">
+				<p>{boundaryLine(boundary)}</p>
+				{boundary?.caveat && <p className="section-lede">{sanitizeEvidenceText(boundary.caveat)}</p>}
+				{boundary?.resolved && (
+					<dl className="facts">
+						<dt>Last good run</dt>
+						<dd>
+							<code className="code">{shortId(boundary.goodExecutionId)}</code>
+						</dd>
+						<dt>First failing run</dt>
+						<dd>
+							<code className="code">{shortId(boundary.failingExecutionId ?? result?.failingExecutionId)}</code>
+						</dd>
+					</dl>
+				)}
+				<p className="muted investigation__fine">The regression boundary is chronological evidence only. It is not proof of cause.</p>
+			</Question>
+
+			<Question title="What changed?">
+				{comparison?.available && comparison.changes.length > 0 ? (
+					<ul className="rows investigation__evidence" data-testid="recorder-deltas">
+						{comparison.changes.map((change, index) => (
+							<li className="investigation__row" key={`${change.category}:${change.path}:${index}`}>
+								<div className="investigation__row-head">
+									{change.before?.text !== undefined || change.after?.text !== undefined ? (
+										<DeltaValues delta={change} />
+									) : (
+										<code className="code">{change.path}</code>
+									)}
+									<Badge tone="neutral">{change.category}</Badge>
+								</div>
+							</li>
+						))}
+					</ul>
+				) : (
+					<p className="muted">
+						{comparison?.available ? "No recorded input differed between the two runs." : (comparison?.unavailableReason ?? "Comparison unavailable.")}
+					</p>
+				)}
+				<div className="row row--wrap" data-testid="recorder-actions">
+					<Button
+						disabled={!hasComparison}
+						icon={GitCompareArrows}
+						size="sm"
+						onClick={() => onOpenComparison(goodId, comparison?.candidateExecutionId ?? result?.failingExecutionId)}
+					>
+						Open comparison
+					</Button>
+					<Button icon={ScrollText} size="sm" onClick={() => onOpenPassport(result?.failingExecutionId ?? null)}>
+						Open failing passport
+					</Button>
+				</div>
+			</Question>
+
+			<Question title="What is the smallest reproducer?">
+				<p>{minimizationLine(minimization)}</p>
+				<div className="row row--wrap" data-testid="recorder-actions">
+					<Button
+						disabled={!minimization?.request}
+						icon={FileInput}
+						size="sm"
+						onClick={() => onOpenDraft({ draft: minimization.request, dirty: true, autoSend: false, autoSave: false })}
+					>
+						Open minimized draft
+					</Button>
+				</div>
+			</Question>
+
+			<Question title="Does it reproduce reliably?" badge={reproBadge && <Badge tone={reproBadge.tone}>{reproBadge.text}</Badge>}>
+				<p>{reproducibilityLine(reproducibility)}</p>
+				{reproducibility?.probes?.length > 0 && (
+					<div className="table-wrap">
+						<table className="table">
+							<thead>
+								<tr>
+									<th scope="col">Probe</th>
+									<th scope="col">Outcome</th>
+									<th scope="col">Status</th>
+									<th scope="col">Failure</th>
+									<th scope="col">Execution</th>
+								</tr>
+							</thead>
+							<tbody>
+								{reproducibility.probes.map((probe, index) => (
+									<tr key={probe.probeExecutionId ?? index}>
+										<td className="num">{probe.index ?? index + 1}</td>
+										<td>
+											<code>{probe.outcome}</code>
+										</td>
+										<td className="num">{probe.responseStatus ?? "—"}</td>
+										<td>{probe.predicateMatched ? "Reproduced" : "Did not reproduce"}</td>
+										<td>
+											<code>{shortId(probe.probeExecutionId)}</code>
+										</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				)}
+			</Question>
+
+			<section className="investigation__question" data-testid="repro-capsule">
+				<h3 className="section-title">Export Repro Capsule</h3>
+				<p>{capsuleLine(capsule)}</p>
+				{capsule?.requiredInputs?.length > 0 && (
+					<ul className="investigation__inputs">
+						{capsule.requiredInputs.map((input) => (
+							<li key={input.name}>
+								<code className="code">{input.name}</code>
+								<span className="muted"> from {input.source}</span>
 							</li>
 						))}
 					</ul>
 				)}
-			</QuestionCard>
-
-			<QuestionCard title="What is the smallest reproducer?">
-				<p>{minimizationLine(minimization)}</p>
-				<div className="recorder-actions">
-					<button type="button" disabled={!minimization?.request} onClick={() => onOpenDraft({ draft: minimization.request, dirty: true, autoSend: false, autoSave: false })}>
-						Open minimized draft
-					</button>
-				</div>
-			</QuestionCard>
-
-			<QuestionCard title="Does it reproduce reliably?">
-				<p>{reproducibilityLine(reproducibility)}</p>
-				{reproducibility?.probes?.length ? (
-					<ul className="recorder-deltas">
-						{reproducibility.probes.map((probe, index) => (
-							<li key={probe.probeExecutionId ?? index} className="field-hint">
-								<code>
-									probe {probe.index ?? index + 1}: {probe.outcome}
-									{probe.responseStatus ? ` status ${probe.responseStatus}` : ""} — {probe.predicateMatched ? "failure reproduced" : "failure did not reproduce"} (
-									{shortId(probe.probeExecutionId)})
-								</code>
-							</li>
-						))}
-					</ul>
-				) : null}
-			</QuestionCard>
-
-			<QuestionCard title="Export Repro Capsule">
-				<p>{capsuleLine(capsule)}</p>
-				{capsule?.requiredInputs?.length ? (
-					<ul className="recorder-deltas">
-						{capsule.requiredInputs.map((input) => (
-							<li key={input.name} className="field-hint">
-								<code>
-									{input.name} — {input.source}
-								</code>
-							</li>
-						))}
-					</ul>
-				) : null}
-				<p className="field-hint">Import always opens an unsent, unsaved dirty draft. Nothing is sent or saved automatically.</p>
-				<div className="recorder-actions">
-					<button className="primary-button" type="button" disabled={!capsule?.available || exportingCapsule} onClick={onExportCapsule}>
-						<MaterialIcon size={17}>download</MaterialIcon>
-						{exportingCapsule ? "Exporting…" : "Export Repro Capsule"}
-					</button>
-					<button type="button" disabled={!capsule?.available || exportingCapsule} onClick={() => onOpenDraft(null)}>
+				<p className="muted investigation__fine">Import always opens an unsent, unsaved dirty draft. Nothing is sent or saved automatically.</p>
+				<div className="row row--wrap" data-testid="recorder-actions">
+					<Button disabled={!capsule?.available} icon={Download} pending={exportingCapsule} size="sm" onClick={onExportCapsule}>
+						Export Repro Capsule
+					</Button>
+					<Button disabled={!capsule?.available || exportingCapsule} icon={FileInput} size="sm" onClick={() => onOpenDraft(null)}>
 						Open as draft
-					</button>
+					</Button>
 				</div>
-			</QuestionCard>
+			</section>
 		</div>
 	);
 }
@@ -368,88 +467,100 @@ export function InvestigationDialog({ failingExecutionId, goodExecutionId, onClo
 
 	const banner = investigationStatusBanner(job);
 	const terminal = job ? isTerminalStatus(job.status) : false;
+	const running = isRunning(job);
+	const question = goodExecutionId
+		? `Why does run ${shortId(failingExecutionId)} fail, compared with good run ${shortId(goodExecutionId)}?`
+		: `Why does run ${shortId(failingExecutionId)} fail?`;
 
 	return (
-		<Modal className="flight-recorder-modal" label="Investigate failure" onClose={onClose}>
-			<div className="flight-recorder-dialog">
-				<header className="recorder-header">
-					<div>
-						<p className="eyebrow">Execution intelligence</p>
-						<h2>Investigate failure</h2>
-					</div>
-					<div className="proof-header-actions">
-						{onWhy && (
-							<button className="text-button" type="button" onClick={() => onWhy(failingExecutionId)}>
+		<Sheet className="investigation-sheet" label="Investigate failure" size="lg" onClose={onClose}>
+			<div className="investigation" data-testid="investigation">
+				<DialogHeader
+					actions={
+						onWhy && (
+							<Button icon={HelpCircle} variant="ghost" onClick={() => onWhy(failingExecutionId)}>
 								Why?
-							</button>
-						)}
-						<button aria-label="Close investigation" className="icon-button" type="button" onClick={onClose}>
-							<MaterialIcon>close</MaterialIcon>
-						</button>
-					</div>
-				</header>
-				{error ? (
-					<div className="status-banner danger" role="alert" data-testid="investigation-error">
-						<MaterialIcon size={16}>error</MaterialIcon>
-						{error.message}
-					</div>
-				) : null}
-				{banner ? (
-					<div className={`status-banner ${banner.tone}`} role="status" data-testid="investigation-status">
-						{banner.text}
-					</div>
-				) : null}
-				<div className="recorder-content">
-					{error && !receipt ? null : !receipt ? (
-						<p className="kv-empty" data-testid="investigation-loading">
-							Loading execution passport…
-						</p>
-					) : job ? (
-						<div className="recorder-stack">
-							<StageTimeline job={job} />
-							{isRunning(job) ? (
-								<div className="recorder-actions">
-									<button type="button" onClick={handleCancel}>
-										Cancel investigation
-									</button>
-								</div>
-							) : null}
-							{terminal && job.result ? (
-								<ResultSections
-									result={job.result}
-									onOpenComparison={onOpenComparison}
-									onOpenPassport={onOpenPassport}
-									onOpenDraft={handleOpenDraft}
-									onExportCapsule={handleExportCapsule}
-									exportingCapsule={exportingCapsule}
-								/>
-							) : null}
-							{terminal ? (
-								<div className="recorder-actions">
-									<button type="button" onClick={handleRestart}>
-										Start over
-									</button>
-								</div>
-							) : null}
+							</Button>
+						)
+					}
+					title="Investigate failure"
+				/>
+				<DialogBody>
+					<div className="investigation__content" data-testid="recorder-content">
+						<div className="investigation__lead">
+							<p className="investigation__ask">{question}</p>
+							{receipt && (
+								<p className="muted">
+									Failure predicate <code className="code">{predicateLine(failurePredicateForReceipt(receipt))}</code>
+								</p>
+							)}
 						</div>
-					) : (
-						<StartCard
-							receipt={receipt}
-							probeTarget={probeTarget}
-							onProbeTargetChange={setProbeTarget}
-							onStart={handleStart}
-							onOpenPassport={onOpenPassport}
-							busy={starting}
-						/>
+
+						{error && (
+							<div data-testid="investigation-error">
+								<Notice tone="fail">{error.message}</Notice>
+							</div>
+						)}
+						{banner && (
+							<p
+								className={`investigation__status investigation__status--${TONE[banner.tone] ?? "neutral"}`}
+								data-testid="investigation-status"
+								role="status"
+							>
+								{running && <Spinner size={14} />}
+								{banner.text}
+							</p>
+						)}
+
+						{error && !receipt ? null : !receipt ? (
+							<div data-testid="investigation-loading">
+								<p className="muted">Loading execution passport…</p>
+								<Skeleton label="Loading execution passport" lines={4} />
+							</div>
+						) : job ? (
+							<>
+								<StageList job={job} />
+								{terminal && job.result && (
+									<Findings
+										exportingCapsule={exportingCapsule}
+										result={job.result}
+										onExportCapsule={handleExportCapsule}
+										onOpenComparison={onOpenComparison}
+										onOpenDraft={handleOpenDraft}
+										onOpenPassport={onOpenPassport}
+									/>
+								)}
+							</>
+						) : (
+							<SetupView probeTarget={probeTarget} receipt={receipt} onProbeTargetChange={setProbeTarget} />
+						)}
+					</div>
+				</DialogBody>
+				<DialogFooter>
+					<Button onClick={onClose}>Close</Button>
+					{!job && receipt && (
+						<>
+							<Button icon={ScrollText} onClick={() => onOpenPassport(receipt.executionId ?? null)}>
+								Open passport
+							</Button>
+							<Button data-autofocus icon={Play} pending={starting} variant="primary" onClick={handleStart}>
+								Start investigation
+							</Button>
+						</>
 					)}
-				</div>
-				<footer>
-					<button type="button" onClick={onClose}>
-						Close
-					</button>
-				</footer>
+					{running && (
+						<Button icon={Square} onClick={handleCancel}>
+							Cancel investigation
+						</Button>
+					)}
+					{terminal && (
+						<Button icon={RotateCcw} onClick={handleRestart}>
+							Start over
+						</Button>
+					)}
+				</DialogFooter>
 			</div>
-		</Modal>
+		</Sheet>
 	);
 }
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { METHODS, requestDefinitionSchema } from "../../shared/utils/schemas.js";
+import { methodSchema, requestDefinitionSchema } from "../../shared/utils/schemas.js";
 import { exampleService } from "./example.service.js";
 
 const ruleSchema = z
@@ -10,7 +10,7 @@ const ruleSchema = z
 	.strict();
 const matchSchema = z
 	.object({
-		method: z.enum(METHODS),
+		method: methodSchema,
 		path: z.string().max(2048).default(""),
 		query: z.array(ruleSchema).max(100).default([]),
 		headers: z.array(ruleSchema).max(100).default([]),

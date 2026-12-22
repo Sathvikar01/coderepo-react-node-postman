@@ -11,6 +11,9 @@ import { demoRouter } from "./features/demo/demo.routes.js";
 import { environmentRouter } from "./features/environments/environment.routes.js";
 import { exampleRouter } from "./features/examples/example.routes.js";
 import { executionRouter } from "./features/executions/execution.routes.js";
+import { fileRouter } from "./features/files/file.routes.js";
+import { oauthCallbackRouter, oauthRouter } from "./features/oauth/oauth2.routes.js";
+import { variablesRouter } from "./features/variables/variables.routes.js";
 import { executionIntelligenceRouter } from "./features/execution-intelligence/execution-intelligence.routes.js";
 import { historyRouter } from "./features/history/history.routes.js";
 import { localRuntimeRouter } from "./features/local-runtime/local-runtime.routes.js";
@@ -44,13 +47,16 @@ export function createApp() {
 	app.disable("x-powered-by");
 	const origins = allowedOrigins();
 	app.use(
-		cors({
-			credentials: false,
-			origin(origin, callback) {
-				if (!origin || origins.includes(origin)) return callback(null, true);
-				return callback(null, false);
-			},
-		}),
+		cors((request, done) =>
+			done(null, {
+				// Only the start of an OAuth sign-in sets a cookie. Nothing else uses one.
+				credentials: request.path === "/api/v1/oauth2/authorize",
+				origin(origin, callback) {
+					if (!origin || origins.includes(origin)) return callback(null, true);
+					return callback(null, false);
+				},
+			}),
+		),
 	);
 	app.use((request, response, next) => {
 		response.set("Vary", "Origin");
@@ -101,7 +107,7 @@ export function createApp() {
 	);
 	app.use(
 		"/api/v1/collection-runs",
-		express.json({ limit: LIMITS.jsonBodyDefault }),
+		express.json({ limit: LIMITS.jsonBodyRun }),
 		requireWorkspaceAuth,
 		resolveProfileContext,
 		collectionRunnerRouter,
@@ -133,6 +139,27 @@ export function createApp() {
 		resolveProfileContext,
 		resolveWorkspaceContext,
 		environmentVersionsRouter,
+	);
+	// The file router parses its own body: an upload is the raw file.
+	app.use("/api/v1/files", requireWorkspaceAuth, resolveProfileContext, resolveWorkspaceContext, fileRouter);
+	app.use(
+		"/api/v1/variables",
+		express.json({ limit: LIMITS.jsonBodyEnvironment }),
+		requireWorkspaceAuth,
+		resolveProfileContext,
+		resolveWorkspaceContext,
+		variablesRouter,
+	);
+	// The provider sends the browser here, without the app's session header. The
+	// one-use state value identifies the sign-in.
+	app.use("/api/v1/oauth2/callback", oauthCallbackRouter);
+	app.use(
+		"/api/v1/oauth2",
+		express.json({ limit: LIMITS.jsonBodyExecution }),
+		requireWorkspaceAuth,
+		resolveProfileContext,
+		resolveWorkspaceContext,
+		oauthRouter,
 	);
 	app.use(
 		"/api/v1/cookies",

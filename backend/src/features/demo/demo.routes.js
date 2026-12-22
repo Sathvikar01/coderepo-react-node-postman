@@ -1,4 +1,5 @@
-import { Router } from "express";
+import express, { Router } from "express";
+import { digestExample, graphqlExample, oauthAuthorize, oauthExample, oauthToken, uploadExample } from "./demo-protocols.js";
 import {
 	authExample,
 	compressedExample,
@@ -27,7 +28,13 @@ import {
 
 export const demoRouter = Router();
 demoRouter.get("/v1/tokens", datasetTokens);
+demoRouter.get("/v1/auth/digest", digestExample);
+demoRouter.get("/v1/auth/oauth", oauthExample);
 demoRouter.get("/v1/auth/:kind", authExample);
+demoRouter.get("/v1/oauth/authorize", oauthAuthorize);
+demoRouter.post("/v1/oauth/token", express.urlencoded({ extended: false, limit: "16kb" }), oauthToken);
+demoRouter.post("/v1/examples/upload", express.raw({ type: () => true, limit: "10mb" }), uploadExample);
+demoRouter.post("/v1/graphql", graphqlExample);
 demoRouter.all("/v1/examples/echo", exampleEcho);
 demoRouter.get("/v1/examples/status/:code", exampleStatus);
 demoRouter.get("/v1/examples/delay/:ms", exampleDelay);

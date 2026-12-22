@@ -4,7 +4,9 @@
 // the shared limits module so the runner owns its own runaway-run policy.
 export const RUN_LIMITS = {
 	requestsPerRun: 100,
-	iterationsPerRun: 25,
+	iterationsPerRun: 100,
+	dataRowBytes: 16 * 1024,
+	dataBytes: 256 * 1024,
 	stepsPerRun: 200,
 	durationMs: 5 * 60 * 1000,
 	variablesPerRun: 50,

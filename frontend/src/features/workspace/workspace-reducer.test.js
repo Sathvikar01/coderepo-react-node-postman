@@ -7,7 +7,7 @@ const request = (overrides = {}) => ({
 	folderId: null,
 	name: "Probe",
 	method: "GET",
-	urlTemplate: "http://127.0.0.1:8000/demo/v1/echo",
+	urlTemplate: "http://127.0.0.1:8000/demo/v1/examples/echo",
 	query: [],
 	headers: [],
 	body: { mode: "none" },
@@ -338,6 +338,16 @@ describe("collection reconciliation", () => {
 		expect(tab.collectionRevision).toBe(9);
 		expect(tab.request.name).toBe("Local edit");
 		expect(tab.dirty).toBe(true);
+	});
+
+	test("collection/reconciled with a base moves only the drafts that knew that base", () => {
+		const base = createInitialState();
+		const tab = (id, dirty, collectionRevision) => ({ id, dirty, collectionId: "col-1", collectionName: "Orders", collectionRevision });
+		const state = workspaceReducer(
+			{ ...base, tabs: [tab("clean", false, 3), tab("current", true, 4), tab("stale", true, 3)] },
+			{ type: "collection/reconciled", collectionId: "col-1", name: "Orders", revision: 5, from: 4 },
+		);
+		expect(state.tabs.map((item) => item.collectionRevision)).toEqual([5, 5, 3]);
 	});
 
 	test("collection/reconciled leaves other collections alone", () => {

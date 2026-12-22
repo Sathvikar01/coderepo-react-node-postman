@@ -19,6 +19,8 @@ import { LocalRuntimeSetting } from "../features/local-runtime/local-runtime.mod
 import { ContractCounter, ContractVersion } from "../features/contract-registry/contract.model.js";
 import { RehearsalCheckpoint } from "../features/rehearsal-checkpoints/checkpoint.model.js";
 import { Review, ReviewAudit, ReviewComment, ReviewCounter } from "../features/reviews/review.model.js";
+import { StoredFile } from "../features/files/file.model.js";
+import { WorkspaceGlobals } from "../features/variables/globals.service.js";
 import { createHash } from "node:crypto";
 
 dotenv.config({ quiet: true });
@@ -254,6 +256,8 @@ async function seed() {
 		ProfilePreference.deleteMany({}),
 		Collection.deleteMany({}),
 		Environment.deleteMany({}),
+		StoredFile.deleteMany({}),
+		WorkspaceGlobals.deleteMany({}),
 		ExecutionHistory.deleteMany({}),
 		DemoOrder.deleteMany({}),
 		CollectionRun.deleteMany({}),

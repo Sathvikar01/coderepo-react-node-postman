@@ -1,5 +1,7 @@
 import { Component } from "react";
-import { MaterialIcon } from "./MaterialIcon.jsx";
+import { RotateCcw } from "lucide-react";
+import { Button } from "../ui/Button.jsx";
+import { TracerMark } from "./TracerBrand.jsx";
 
 export class ErrorBoundary extends Component {
 	constructor(props) {
@@ -18,19 +20,17 @@ export class ErrorBoundary extends Component {
 	render() {
 		if (!this.state.error) return this.props.children;
 		return (
-			<main aria-label="Workspace error" className="workspace-empty" role="alert">
-				<span className="empty-illustration danger">
-					<MaterialIcon size={30}>error</MaterialIcon>
-				</span>
-				<h2>Something in this view failed to render</h2>
-				<p>Your saved collections, environments, and history are unaffected. Reload to continue where you left off.</p>
-				<div>
-					<button className="primary-button" type="button" onClick={() => window.location.reload()}>
-						Reload the workspace
-					</button>
-					<button className="text-button" type="button" onClick={() => this.setState({ error: null })}>
-						Try again
-					</button>
+			<main aria-label="Workspace error" className="crash" role="alert">
+				<TracerMark size={32} />
+				<h1 className="crash__title">This view stopped rendering</h1>
+				<p className="crash__body">
+					Your collections, environments and history are saved on the server. Reload to continue where you left off.
+				</p>
+				<div className="crash__actions">
+					<Button icon={RotateCcw} variant="primary" onClick={() => window.location.reload()}>
+						Reload Tracer
+					</Button>
+					<Button onClick={() => this.setState({ error: null })}>Try again</Button>
 				</div>
 			</main>
 		);

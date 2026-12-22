@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { AppError } from "../../shared/errors/app-error.js";
-import { METHODS } from "../../shared/utils/schemas.js";
+import { methodSchema } from "../../shared/utils/schemas.js";
 import { historyService } from "./history.service.js";
 
 const listSchema = z
 	.object({
 		cursor: z.string().max(512).optional(),
 		limit: z.coerce.number().int().min(1).max(100).optional(),
-		method: z.enum(METHODS).optional(),
+		method: methodSchema.optional(),
 		outcome: z
 			.enum(["response", "validation_error", "network_error", "timeout", "cancelled", "size_limit", "decode_error", "interrupted"])
 			.optional(),

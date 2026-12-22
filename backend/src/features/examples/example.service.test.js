@@ -36,7 +36,7 @@ function responsePayload(overrides = {}) {
 	};
 }
 
-function createHarness({ receipt = null, seed = [] } = {}) {
+function createHarness({ receipt = null, seed = [], environment = null } = {}) {
 	const store = new Map();
 	let sequence = 0;
 	for (const document of seed) store.set(String(document._id), structuredClone(document));
@@ -98,7 +98,7 @@ function createHarness({ receipt = null, seed = [] } = {}) {
 			return executionId === "missing" ? null : { executionId, response: { status: 200 } };
 		},
 	};
-	const environments = { findById: async () => null };
+	const environments = { findById: async () => environment };
 	return { service: createExampleService({ repository, history, environments }), store, calls, history };
 }
 
@@ -159,6 +159,25 @@ describe("example service", () => {
 		});
 		expect(created.match.query).toEqual([{ key: "page", value: "2" }]);
 		expect(created.match.headers).toEqual([{ key: "X-Tenant", value: "acme" }]);
+	});
+
+	test("resolves variables in rule query keys and header names", async () => {
+		const harness = createHarness({
+			environment: { variables: [{ id: "v1", key: "tenant", value: "acme", kind: "plain", enabled: true }] },
+		});
+		const created = await harness.service.createFromResponse("profile-a", {
+			mode: "from-response",
+			name: "Variable keys",
+			source: { executionId: executionId() },
+			environmentId: "env-1",
+			request: requestDoc({
+				query: [{ id: "q1", key: "filter_{{tenant}}", value: "{{tenant}}", enabled: true }],
+				headers: [{ id: "h1", key: "X-{{tenant}}", value: "on", enabled: true }],
+			}),
+			response: responsePayload(),
+		});
+		expect(created.match.query).toEqual([{ key: "filter_acme", value: "acme" }]);
+		expect(created.match.headers).toEqual([{ key: "X-acme", value: "on" }]);
 	});
 
 	test("rejects a missing source execution", async () => {

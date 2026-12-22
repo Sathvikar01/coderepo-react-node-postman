@@ -28,7 +28,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const CDP = process.env.P37_CDP ?? "http://127.0.0.1:9222";
+const CDP = process.env.CDP_URL ?? process.env.P37_CDP ?? "http://127.0.0.1:9222";
 const APP = process.env.P37_APP ?? "http://127.0.0.1:3000";
 const API_TARGET = process.env.P37_API ?? "8000";
 const EVIDENCE_DIR = join(homedir(), "hackerrank_postman", "phase37-browser-evidence");
@@ -164,11 +164,11 @@ async function sendAndWait(expectedUrl = null) {
 	if (expectedUrl) await setRequestUrl(expectedUrl);
 	// Wait for the *next* terminal result. A previously completed send leaves a status pill on
 	// screen, so waiting merely for "a terminal status" races ahead and reads the stale value.
-	const before = await evaluate('document.querySelector(".response-toolbar .status-pill")?.textContent?.trim() || ""');
-	await click(".send-button", "Send");
+	const before = await evaluate('document.querySelector("[data-testid=response-toolbar] [data-testid=response-status]")?.textContent?.trim() || ""');
+	await click("[data-testid=send-button]", "Send");
 	const wait = `(() => {
-		const text = document.querySelector('.response-toolbar .status-pill')?.textContent?.trim() || '';
-		const terminal = /^\\d{3}\\b/.test(text) || /^(Cancelled|Blocked|Failed|Error|Timed out)/i.test(text);
+		const text = document.querySelector('[data-testid=response-toolbar] [data-testid=response-status]')?.textContent?.trim() || '';
+		const terminal = /^\\d{3}(?!\\d)/.test(text) || /^(Cancelled|Blocked|Failed|Error|Timed out)/i.test(text);
 		return terminal && text !== ${JSON.stringify(before)};
 	})()`;
 	await waitFor(wait, "terminal send result", 30000);
@@ -179,16 +179,16 @@ async function responseStatus() {
 	// A fresh tab renders a placeholder ("Not sent") before the first terminal result, so wait
 	// for a real status number or an explicit terminal outcome before reading the pill.
 	await waitFor(
-		"(() => { const text = document.querySelector('.response-toolbar .status-pill')?.textContent?.trim() || ''; return /^\\d{3}\\b/.test(text) || /^(Cancelled|Blocked|Failed|Error|Timed out)/i.test(text); })()",
+		"(() => { const text = document.querySelector('[data-testid=response-toolbar] [data-testid=response-status]')?.textContent?.trim() || ''; return /^\\d{3}(?!\\d)/.test(text) || /^(Cancelled|Blocked|Failed|Error|Timed out)/i.test(text); })()",
 		"terminal response status",
 		30000,
 	);
-	return evaluate('document.querySelector(".response-toolbar .status-pill")?.textContent?.trim() || ""');
+	return evaluate('document.querySelector("[data-testid=response-toolbar] [data-testid=response-status]")?.textContent?.trim() || ""');
 }
 
 async function expectStatus(expected) {
 	const status = await responseStatus();
-	if (!new RegExp("^" + expected + "\\b").test(status)) throw new Error('Expected HTTP ' + expected + ' but the response viewer showed "' + status + '"');
+	if (!new RegExp("^" + expected + "(?!\\d)").test(status)) throw new Error('Expected HTTP ' + expected + ' but the response viewer showed "' + status + '"');
 	return status;
 }
 
@@ -268,10 +268,21 @@ async function createCollectionWithRequests(name, requests) {
 	return collectionId;
 }
 
+async function clickRail(id) {
+	// Clicking the current rail item closes the side panel, so click only when it is not current.
+	const selector = '[data-testid="rail-' + id + '"]';
+	const ok = await evaluate(
+		"(() => { const node = document.querySelector(" +
+			JSON.stringify(selector) +
+			"); if (!node || node.getClientRects().length === 0) return false; if (node.getAttribute('aria-current') !== 'true') node.click(); return true; })()",
+	);
+	if (!ok) throw new Error("Could not click rail " + id);
+	await retry(() => evaluate("document.querySelector(" + JSON.stringify(selector) + ")?.getAttribute('aria-current') === 'true'"), "rail " + id + " current");
+}
+
 async function ensureCollectionsPanel() {
-	const visible = await evaluate("(() => [...document.querySelectorAll('.tree-label')].some((label) => label.getClientRects().length > 0))()");
-	if (!visible) await click('[aria-label="Open collections"]', "Collections rail");
-	await retry(() => evaluate("document.querySelector('.sidebar-tab[aria-selected=true]')?.textContent.includes('Collections')"), "Collections tab");
+	await clickRail("collections");
+	await retry(() => evaluate("document.querySelector('[data-testid=navigator] [data-testid=tree-label]') !== null"), "Collections tab");
 }
 
 async function openRequestFromCollections(collectionName, requestName) {
@@ -279,25 +290,32 @@ async function openRequestFromCollections(collectionName, requestName) {
 	await retry(
 		() =>
 			evaluate(
-				"(() => { const label = [...document.querySelectorAll('.tree-label')].find((n) => n.textContent.trim().includes(" +
+				"(() => { const row = [...document.querySelectorAll('[data-testid=tree-row]')].find((n) => !n.closest('[data-testid=tree-request]') && n.querySelector('[data-testid=tree-label]')?.textContent.trim().includes(" +
 					JSON.stringify(collectionName) +
-					") && n.getClientRects().length > 0); if (!label) return false; label.click(); return true; })()",
+					") && n.getClientRects().length > 0); if (!row) return false; const twisty = row.querySelector('[aria-expanded]'); if (twisty && twisty.getAttribute('aria-expanded') !== 'true') twisty.click(); else if (!twisty) row.querySelector('[data-testid=tree-label]').click(); return true; })()",
 			),
 		"collection row " + collectionName,
 	);
 	await retry(
 		() =>
 			evaluate(
-				"(() => { const node = [...document.querySelectorAll('.tree-label, .request-tree-item, button')].find((n) => n.textContent.trim().includes(" +
+				"(() => { const node = [...document.querySelectorAll('[data-testid=tree-request] [data-testid=tree-label]')].find((n) => n.textContent.trim().includes(" +
 					JSON.stringify(requestName) +
 					") && n.getClientRects().length > 0); if (!node) return false; node.click(); return true; })()",
 			),
 		"request row " + requestName,
 	);
-	await waitFor('document.querySelector(".request-builder") !== null', "request builder");
+	await waitFor('document.querySelector("[data-testid=request-builder]") !== null', "request builder");
 }
 
 const dialogText = () => evaluate("document.querySelector('dialog[open]')?.textContent || ''");
+
+// The new view shows the revert probe as a fact pair ("Change reverted" / "Failure disappeared")
+// under the verified-cause question, instead of one "reverted → failure disappeared" line.
+const revertRemovesFailure = () =>
+	evaluate(
+		"(() => { const section = [...document.querySelectorAll('dialog[open] [data-testid=recorder-question]')].find((n) => n.textContent.includes('What was experimentally verified to cause it?')); if (!section) return false; return [...section.querySelectorAll('dt')].some((dt) => dt.textContent.trim() === 'Change reverted' && /^Failure disappeared/.test(dt.nextElementSibling?.textContent.trim() || '')); })()",
+	);
 
 async function waitForInvestigationComplete(timeout = 60000) {
 	await waitFor(
@@ -367,10 +385,10 @@ for (let attempt = 0; attempt < 3 && !loginReady; attempt += 1) {
 if (!loginReady) throw new Error("login screen never appeared: " + loginLastError);
 await setInput("#workspace-email", "alex.morgan@example.test");
 await setInput("#workspace-password", "password123");
-await evaluate('document.querySelector(".workspace-login-card form").requestSubmit(); true');
+await evaluate('document.querySelector("[data-testid=sign-in] form").requestSubmit(); true');
 await waitFor('[...document.querySelectorAll("button")].some((node) => node.getAttribute("aria-label")?.startsWith("Continue as"))', "profile picker");
 await click('[aria-label^="Continue as"]', "profile");
-await waitFor('document.querySelector(".app-shell") !== null', "workspace");
+await waitFor('document.querySelector("[data-testid=app-shell]") !== null', "workspace");
 pass("login -> profile -> workspace");
 
 /* ------------------------------------------------------------------ S2 setup */
@@ -386,7 +404,7 @@ await createCollectionWithRequests("P37 Secret", [
 ]);
 pass("seeded the deterministic acceptance collections through the real collections API");
 await call("Page.navigate", { url: APP });
-await waitFor('document.querySelector(".app-shell") !== null', "workspace after reload", 40000);
+await waitFor('document.querySelector("[data-testid=app-shell]") !== null', "workspace after reload", 40000);
 await sleep(600);
 
 /* --------------------------------------------- S3 saved request succeeds (1) */
@@ -394,7 +412,7 @@ await openRequestFromCollections("P37 Acceptance", "Status probe");
 await sendAndWait();
 {
 	await expectStatus(200);
-	const hasEntry = await evaluate("[...document.querySelectorAll('.response-area button')].some((b) => b.textContent.includes('Investigate'))");
+	const hasEntry = await evaluate("[...document.querySelectorAll('[data-testid=response] button')].some((b) => b.textContent.includes('Investigate'))");
 	if (hasEntry) throw new Error("Investigate entry point appeared on a successful execution");
 }
 pass("a saved request succeeds and a passing run exposes no Investigate entry point");
@@ -405,7 +423,7 @@ await expectStatus(500);
 pass("introducing one replayable change makes the later execution fail");
 
 /* --------------------------- S5 investigate: verified cause + minimization */
-await retry(() => evaluate("[...document.querySelectorAll('.response-area button')].some((b) => b.textContent.trim() === 'Investigate failure')"), "Investigate failure button");
+await retry(() => evaluate("[...document.querySelectorAll('[data-testid=response] button')].some((b) => b.textContent.trim() === 'Investigate failure')"), "Investigate failure button");
 await clickButtonText("Investigate failure");
 await waitFor('document.querySelector("dialog[open]") !== null', "investigation dialog");
 await waitFor('document.querySelector("button[data-autofocus]") !== null', "investigation pre-start card", 15000);
@@ -417,7 +435,7 @@ await waitForInvestigationComplete();
 		if (!text.includes(question)) throw new Error("Missing investigation question: " + question);
 	}
 	if (!text.includes("Verified cause")) throw new Error("Verified cause not shown");
-	if (!/reverted → failure disappeared/.test(text)) throw new Error("Apply/revert evidence line missing");
+	if (!(await revertRemovesFailure())) throw new Error("Apply/revert evidence line missing");
 	if (!text.includes("Failure begins between passing run")) throw new Error("Regression boundary not resolved: " + text.slice(0, 400));
 	if (!text.includes("chronological evidence only")) throw new Error("Boundary disclaimer missing");
 	if (!/Removed \d+ of \d+/.test(text)) throw new Error("Minimization summary missing");
@@ -449,9 +467,9 @@ const mutatingBaseline = await evaluate(
 );
 await clickButtonText("Open as draft");
 await waitFor('document.querySelectorAll("dialog[open]").length === 0', "dialog closed after Open as draft");
-await waitFor('document.querySelector(".dirty-dot") !== null', "dirty draft tab after Open as draft");
+await waitFor('document.querySelector("[data-testid=dirty-dot]") !== null', "dirty draft tab after Open as draft");
 {
-	const toast = await evaluate("[...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ')");
+	const toast = await evaluate("[...document.querySelectorAll('[data-testid=toast]')].map((t) => t.textContent).join(' | ')");
 	if (!toast.includes("unsent, unsaved")) throw new Error("Open as draft did not confirm the unsent/unsaved draft: " + toast);
 	const draftUrl = await evaluate('document.querySelector(\'input[aria-label="Request URL"]\')?.value || ""');
 	if (!draftUrl.includes("/status/500")) throw new Error("Imported draft does not carry the failing URL: " + draftUrl);
@@ -479,7 +497,7 @@ await sendAndWait(GOOD_URL);
 await expectStatus(200);
 await sendAndWait(BAD_URL);
 await expectStatus(500);
-await retry(() => evaluate("[...document.querySelectorAll('.response-area button')].some((b) => b.textContent.trim() === 'Investigate failure')"), "Investigate failure button");
+await retry(() => evaluate("[...document.querySelectorAll('[data-testid=response] button')].some((b) => b.textContent.trim() === 'Investigate failure')"), "Investigate failure button");
 await clickButtonText("Investigate failure");
 await waitFor('document.querySelector("dialog[open]") !== null', "investigation dialog");
 await waitFor('document.querySelector("button[data-autofocus]") !== null', "investigation pre-start card", 15000);
@@ -509,7 +527,7 @@ await sendAndWait(GOOD_URL);
 await expectStatus(200);
 await sendAndWait(BAD_URL);
 await expectStatus(500);
-await retry(() => evaluate("[...document.querySelectorAll('.response-area button')].some((b) => b.textContent.trim() === 'Investigate failure')"), "Investigate failure button");
+await retry(() => evaluate("[...document.querySelectorAll('[data-testid=response] button')].some((b) => b.textContent.trim() === 'Investigate failure')"), "Investigate failure button");
 await clickButtonText("Investigate failure");
 await waitFor('document.querySelector("dialog[open]") !== null', "investigation dialog");
 await waitFor('document.querySelector("button[data-autofocus]") !== null', "investigation pre-start card", 15000);
@@ -521,7 +539,7 @@ for (const width of [375, 768, 1024, 1440]) {
 		await viewport(width, width === 375 ? 760 : 900);
 		const current = await evaluate('document.documentElement.dataset.theme || "dark"');
 		if (current !== theme) {
-			await click('[aria-label^="Switch to "]', "theme");
+			await click('[data-testid=theme-toggle]', "theme");
 			await retry(async () => (await evaluate('document.documentElement.dataset.theme || "dark"')) === theme, "theme " + theme);
 		}
 		const overflow = await evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth");

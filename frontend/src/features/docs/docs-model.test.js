@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { collectionDocsToMarkdown } from "./docs-markdown.js";
 import { AUTH_LABELS, buildCollectionDocs, DOCS_LIMITS, maskTemplate, referencedVariables, VARIABLE_SCOPES } from "./docs-model.js";
 
 let counter = 0;
@@ -118,6 +119,34 @@ describe("docs model: request shapes", () => {
 		expect(body.text).toBe('{"unterminated": ');
 		expect(body.notices).toHaveLength(1);
 		expect(body.notices[0]).toContain("Raw text");
+	});
+
+	test("projects form-data, file and GraphQL bodies with path variables", () => {
+		const file = { fileId: "f1", name: "photo.png", contentType: "image/png", size: 10, sha256: "0" };
+		const model = (body, extra = {}) =>
+			buildCollectionDocs({ name: "Shop", folders: [], variables: [], requests: [{ id: "r", name: "Upload", method: "PROPFIND", urlTemplate: "/orders/:id", query: [], headers: [], body, auth: { mode: "none" }, ...extra }] });
+		const requestOf = (docs) => docs.requests[0];
+		const form = model({ mode: "formdata", rows: [{ id: "a", key: "photo", type: "file", file, enabled: true }, { id: "b", key: "note", type: "text", value: "{{note}}", enabled: true }] }, { pathVariables: [{ id: "p", key: "id", value: "{{order_id}}", enabled: true }] });
+		expect(requestOf(form).body.rows.map((row) => row.value)).toEqual(["File: photo.png, image/png", "{{note}}"]);
+		expect(requestOf(form).variables.map((variable) => variable.name)).toEqual(["order_id", "note"]);
+		const markdown = collectionDocsToMarkdown(form);
+		expect(markdown).toContain("multipart/form-data");
+		expect(markdown).toContain("**Path variables**");
+		expect(requestOf(model({ mode: "binary", file: null })).body.notices).toEqual(["No file is chosen for this body."]);
+		const graphql = requestOf(model({ mode: "graphql", query: "{ orders { id } }", variables: '{"id":"{{gid}}"}', operationName: "" }));
+		expect(graphql.body).toMatchObject({ text: "{ orders { id } }", variables: '{"id":"{{gid}}"}' });
+		expect(graphql.variables.map((variable) => variable.name)).toEqual(["gid"]);
+	});
+
+	test("describes OAuth 2.0 and Digest without their credentials", () => {
+		const auth = { mode: "oauth2", grant: "password", tokenUrlTemplate: "https://login.test/token", clientIdTemplate: "tracer", clientSecretTemplate: "literal-secret", usernameTemplate: "alex", passwordTemplate: "{{pw}}", scopeTemplate: "orders", clientAuth: "header" };
+		const docs = (value) => buildCollectionDocs({ name: "Shop", folders: [], variables: [], requests: [{ id: "r", name: "A", method: "GET", urlTemplate: "/a", query: [], headers: [], body: { mode: "none" }, auth: value }] });
+		const oauth = JSON.stringify(docs(auth));
+		expect(oauth).toContain("OAuth 2.0 (password)");
+		expect(oauth).toContain("https://login.test/token");
+		expect(oauth).not.toContain("literal-secret");
+		expect(oauth).not.toContain('"alex"');
+		expect(JSON.stringify(docs({ mode: "digest", usernameTemplate: "{{user}}", passwordTemplate: "hunter2" }))).not.toContain("hunter2");
 	});
 
 	test("reports an absent body without inventing one", () => {

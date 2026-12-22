@@ -13,10 +13,20 @@ const APP = "http://localhost:3000";
 const API = "http://127.0.0.1:8000/api/v1";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Each run launches its own browsers on pid-derived DevTools ports, so
+// concurrent runs never share a port. The range 9060..9218 stays clear of the
+// shared DevTools endpoints (9222 and 9333) and of phase24b (9460..9859).
+const PORT_BASE = 9060 + (process.pid % 80) * 2;
+const ALEX_PORT = PORT_BASE;
+const JORDAN_PORT = PORT_BASE + 1;
+
 const CHROME_CANDIDATES = [
 	process.env.TRACER_CHROME,
 	"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
 	"C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+	// Edge is Chromium and speaks the same DevTools protocol.
+	"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+	"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
 	"/usr/bin/google-chrome",
 	"/usr/bin/google-chrome-stable",
 	"/usr/bin/chromium",
@@ -216,14 +226,69 @@ async function signIn(context, email) {
 	await context.waitFor('document.querySelector("#workspace-email") !== null', "login screen");
 	await context.setInput("#workspace-email", email);
 	await context.setInput("#workspace-password", "password123");
-	// The login card has no <form>; it submits through the primary button.
-	await context.clickText("Next", ".workspace-login-actions");
+	const submitted = await context.evaluate('(() => { const form = document.querySelector("[data-testid=sign-in] form"); if (!form) return false; form.requestSubmit(); return true; })()');
+	if (!submitted) throw new Error(`${context.label}: sign-in form not found`);
 	await context.waitFor(
 		'[...document.querySelectorAll("button")].some((node) => node.getAttribute("aria-label")?.startsWith("Continue as"))',
 		"profile picker",
 	);
 	await context.click('[aria-label^="Continue as"]', "profile");
-	await context.waitFor('document.querySelector(".app-shell") !== null', "workspace");
+	await context.waitFor('document.querySelector("[data-testid=app-shell]") !== null', "workspace");
+}
+
+// The workspace switcher is a text menu trigger inside `.wsswitch`; its visible
+// text starts with a screen-reader "Workspace: " prefix.
+const WORKSPACE_TRIGGER = '.wsswitch button[aria-haspopup="menu"]';
+const workspaceLabel = (context) =>
+	context.evaluate(`document.querySelector(${JSON.stringify(WORKSPACE_TRIGGER)})?.textContent.replace(/\\s+/g, " ").trim() || ""`);
+
+// Clicks an enabled menu item by its visible text in the open menu.
+async function chooseMenuItem(context, text) {
+	await context.retry(
+		() =>
+			context.evaluate(`(() => {
+				const item = [...document.querySelectorAll("[role=menu] [role=menuitem]")].find((node) => !node.disabled && node.textContent.includes(${JSON.stringify(text)}));
+				if (!item) return false;
+				item.click();
+				return true;
+			})()`),
+		`menu item "${text}"`,
+	);
+}
+
+// Opens the Collections panel. Clicking the current rail item closes the panel,
+// so click only when it is not current.
+async function showCollections(context) {
+	await context.evaluate(`(() => {
+		const rail = document.querySelector("[data-testid=rail-collections]");
+		if (rail && rail.getAttribute("aria-current") !== "true") rail.click();
+		return true;
+	})()`);
+	await context.waitFor('document.querySelector("[data-testid=navigator] [data-testid=tree-label]") !== null', `${context.label} collections tree`);
+}
+
+// Opens the first request of the first collection (a request row is an
+// li[data-testid=tree-request]; the collection label expands it).
+async function openFirstRequest(context) {
+	await showCollections(context);
+	await context.evaluate('(() => { const label = document.querySelector("[data-testid=tree-row] [data-testid=tree-label]"); if (label) label.click(); return true; })()');
+	await context.waitFor('document.querySelector("[data-testid=tree-request] [data-testid=tree-label]") !== null', `${context.label} collection expanded`);
+	const opened = await context.evaluate('(() => { const label = document.querySelector("[data-testid=tree-request] [data-testid=tree-label]"); if (!label) return false; label.click(); return true; })()');
+	if (!opened) throw new Error(`${context.label}: could not open a shared request`);
+	await context.waitFor('document.querySelector("[data-testid=request-builder]") !== null', `${context.label} request builder`);
+}
+
+// Sets Jordan's role through the native role <select> in the Manage dialog.
+async function setJordanRole(context, role) {
+	const ok = await context.evaluate(`(() => {
+		const row = [...document.querySelectorAll("[data-testid=workspace-dialog] [data-testid=member-row]")].find((n) => n.textContent.includes("Jordan"));
+		const select = row?.querySelector("select[data-testid=member-role]");
+		if (!select || select.disabled) return false;
+		Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(role)});
+		select.dispatchEvent(new Event("change", { bubbles: true }));
+		return true;
+	})()`);
+	if (!ok) throw new Error(`Could not choose the ${role} role for Jordan`);
 }
 
 async function smokeApi() {
@@ -286,17 +351,11 @@ async function resetCollaboration() {
 
 // Real DOM helpers for the Phase 24 surfaces.
 async function openManage(context) {
-	await context.click('[aria-label^="Workspace:"]', "workspace command");
-	await context.waitFor('document.querySelector(".menu [role=menuitem]") !== null', "workspace menu");
-	const clicked = await context.evaluate(`(() => {
-		const node = [...document.querySelectorAll(".menu [role=menuitem]")].find((item) => !item.disabled && item.textContent.includes("Manage workspace"));
-		if (!node) return false;
-		node.click();
-		return true;
-	})()`);
-	if (!clicked) throw new Error(`${context.label}: could not open Manage workspace`);
-	await context.waitFor('document.querySelector(".workspace-modal .workspace-tabs") !== null', "manage dialog");
-	await context.waitFor('document.querySelectorAll(".workspace-modal .member-row").length > 0', "member rows");
+	await context.click(WORKSPACE_TRIGGER, "workspace command");
+	// "Manage workspace" is now "Manage members" (owner) in the switcher menu.
+	await chooseMenuItem(context, "Manage members");
+	await context.waitFor('document.querySelector("[data-testid=workspace-dialog] [data-testid=workspace-sections]") !== null', "manage dialog");
+	await context.waitFor('document.querySelectorAll("[data-testid=workspace-dialog] [data-testid=member-row]").length > 0', "member rows");
 }
 
 // Runs a snippet inside the page with this user's own token and active workspace.
@@ -317,16 +376,16 @@ await (async () => {
 	let alex = null;
 	let jordan = null;
 	try {
-	alex = await openContext("alex", 9445);
-	jordan = await openContext("jordan", 9446);
+	alex = await openContext("alex", ALEX_PORT);
+	jordan = await openContext("jordan", JORDAN_PORT);
 
 	// ------------------------------------------------------------ login separation
 	await signIn(alex, "alex.morgan@example.test");
 	await signIn(jordan, "jordan.lee@example.test");
 	pass("1. Two independently launched browsers sign in as two different accounts");
 
-	const alexIdentity = await alex.evaluate('document.querySelector(".profile-chip-text")?.textContent.replace(/\\s+/g, " ").trim() || ""');
-	const jordanIdentity = await jordan.evaluate('document.querySelector(".profile-chip-text")?.textContent.replace(/\\s+/g, " ").trim() || ""');
+	const alexIdentity = await alex.evaluate('document.querySelector("[data-testid=profile-name]")?.textContent.replace(/\\s+/g, " ").trim() || ""');
+	const jordanIdentity = await jordan.evaluate('document.querySelector("[data-testid=profile-name]")?.textContent.replace(/\\s+/g, " ").trim() || ""');
 	if (!/Alex/.test(alexIdentity) || !/Jordan/.test(jordanIdentity)) {
 		throw new Error(`Contexts are not independently authenticated: alex="${alexIdentity}" jordan="${jordanIdentity}"`);
 	}
@@ -337,18 +396,18 @@ await (async () => {
 	pass("2. Each browser holds its own session token for its own account", `alex="${alexIdentity.slice(0, 26)}" jordan="${jordanIdentity.slice(0, 26)}"`);
 
 	// ------------------------------------------------------------ workspace command
-	await alex.waitFor('document.querySelector(\'[aria-label^="Workspace:"]\') !== null', "workspace command");
-	await jordan.waitFor('document.querySelector(\'[aria-label^="Workspace:"]\') !== null', "workspace command");
-	const alexWorkspace = await alex.evaluate('document.querySelector(\'[aria-label^="Workspace:"]\')?.getAttribute("aria-label") || ""');
-	const jordanWorkspace = await jordan.evaluate('document.querySelector(\'[aria-label^="Workspace:"]\')?.getAttribute("aria-label") || ""');
-	if (!/API Platform Team/.test(alexWorkspace) || !/API Platform Team/.test(jordanWorkspace)) {
-		throw new Error(`Workspace rail command is not bound to the shared workspace: alex="${alexWorkspace}" jordan="${jordanWorkspace}"`);
+	const alexWorkspace = await alex.waitFor(() => workspaceLabel(alex), "workspace command");
+	const jordanWorkspace = await jordan.waitFor(() => workspaceLabel(jordan), "workspace command");
+	if (!/Workspace: API Platform Team/.test(alexWorkspace) || !/Workspace: API Platform Team/.test(jordanWorkspace)) {
+		throw new Error(`Workspace switcher is not bound to the shared workspace: alex="${alexWorkspace}" jordan="${jordanWorkspace}"`);
 	}
-	pass("3. Each user sees the shared workspace through the Figma command rail", alexWorkspace);
+	pass("3. Each user sees the shared workspace through the top-bar workspace switcher", alexWorkspace);
 
 	// ------------------------------------------------------------ shared collections
+	await showCollections(alex);
+	await showCollections(jordan);
 	const collectionsOf = (context) =>
-		context.evaluate('Array.from(document.querySelectorAll(".tree-label")).map((n) => n.textContent.replace(/\\s+/g, " ").trim()).join("|")');
+		context.evaluate('Array.from(document.querySelectorAll("[data-testid=navigator] [data-testid=tree-label]")).map((n) => n.textContent.replace(/\\s+/g, " ").trim()).join("|")');
 	const alexCollections = await alex.waitFor(() => collectionsOf(alex), "alex collections");
 	const jordanCollections = await jordan.waitFor(() => collectionsOf(jordan), "jordan collections");
 	if (!/Orders|Example/i.test(alexCollections)) throw new Error("Alex sees no seeded collections in the shared workspace: " + alexCollections);
@@ -360,82 +419,60 @@ await (async () => {
 	// ------------------------------------------------------------ manage dialog
 	await openManage(alex);
 	const memberRows = await alex.evaluate(
-		'Array.from(document.querySelectorAll(".workspace-modal .member-row")).map((n) => n.textContent.replace(/\\s+/g, " ").trim()).join(" | ")',
+		// The role is a native <select> now; its textContent lists every option, so
+		// read the selected option's label instead of the whole row text.
+		'Array.from(document.querySelectorAll("[data-testid=workspace-dialog] [data-testid=member-row]")).map((n) => { const role = n.querySelector("[data-testid=member-role]"); const roleText = role?.tagName === "SELECT" ? role.selectedOptions[0]?.textContent : role?.textContent; return n.querySelector("td").textContent.replace(/\\s+/g, " ").trim() + " " + (roleText || "").trim(); }).join(" | ")',
 	);
 	for (const expected of ["Alex Morgan", "Jordan Lee", "Owner", "Editor"]) {
 		if (!memberRows.replace(/\s/g, "").includes(expected.replace(/\s/g, ""))) throw new Error(`Member list missing "${expected}": ${memberRows}`);
 	}
 	pass("5. Manage lists both real members with their roles", memberRows.slice(0, 110));
 
-	const hasShareForm = await alex.evaluate('document.querySelector(".workspace-modal .share-form input") !== null');
+	const hasShareForm = await alex.evaluate('document.querySelector("[data-testid=workspace-dialog] [data-testid=member-invite] input[type=email]") !== null');
 	const sectionTabs = await alex.evaluate(
-		'Array.from(document.querySelectorAll(".workspace-modal .workspace-tabs .editor-tab")).map((n) => n.textContent.trim()).join("|")',
+		'Array.from(document.querySelectorAll("[data-testid=workspace-dialog] [data-testid=workspace-sections] [role=tab]")).map((n) => n.textContent.trim()).join("|")',
 	);
 	if (!hasShareForm || !/Activity/.test(sectionTabs)) throw new Error("Manage is missing share-by-email or the Activity section: " + sectionTabs);
 	pass("6. Manage exposes share-by-email and an Activity section", sectionTabs);
 
 	// ------------------------------------------------------------ manage activity tab (no secrets)
 	await alex.evaluate(`(() => {
-		const tab = [...document.querySelectorAll(".workspace-modal .workspace-tabs .editor-tab")].find((n) => n.textContent.includes("Activity"));
+		const tab = [...document.querySelectorAll("[data-testid=workspace-dialog] [data-testid=workspace-sections] [role=tab]")].find((n) => n.textContent.includes("Activity"));
 		tab.click();
 		return true;
 	})()`);
 	const modalActivity = await alex.waitFor(
-		'(() => { const node = document.querySelector(".workspace-activity"); if (!node) return ""; const text = node.textContent.replace(/\\s+/g, " ").trim(); if (!text || /Loading/i.test(text)) return ""; return text; })()',
+		'(() => { const node = document.querySelector("[data-testid=workspace-activity]"); if (!node) return ""; const text = node.textContent.replace(/\\s+/g, " ").trim(); if (!text || /Loading/i.test(text)) return ""; return text; })()',
 		"manage activity",
 	);
 	if (!/Jordan|Alex|workspace|member/i.test(modalActivity)) throw new Error("Activity section has no attributable events: " + modalActivity);
 	if (/authorization|set-cookie|password123/i.test(modalActivity)) throw new Error("Activity section leaked sensitive material");
 	pass("7. The Activity section shows attributed events with no sensitive material", modalActivity.slice(0, 90));
 	await alex.escape();
-	await alex.waitFor('document.querySelector(".workspace-modal") === null', "manage closed");
+	await alex.waitFor('document.querySelector("[data-testid=workspace-dialog]") === null', "manage closed");
 
-	// ------------------------------------------------------------ Figma resource index remains four slots
+	// ------------------------------------------------------------ resource rail has no Activity slot
+	// The redesign moved the resource index to the left rail and added Reviews to
+	// it; it is still a fixed set and Activity must stay inside Manage.
 	const resourceTabs = await alex.evaluate(
-		'Array.from(document.querySelectorAll(".sidebar-tabs .sidebar-tab")).map((n) => n.textContent.replace(/\\s+/g, " ").trim()).join("|")',
+		'Array.from(document.querySelectorAll("[data-testid=rail] [data-testid^=rail-]:not([data-testid=rail-local-runtime])")).map((n) => n.textContent.replace(/\\s+/g, " ").trim()).join("|")',
 	);
-	if (resourceTabs.split("|").length !== 4 || !/Collections/.test(resourceTabs) || !/History/.test(resourceTabs) || !/Cookies/.test(resourceTabs) || !/Examples/.test(resourceTabs)) {
-		throw new Error("Figma resource index drifted: " + resourceTabs);
+	if (resourceTabs !== "Collections|History|Examples|Cookies|Reviews" || /Activity/.test(resourceTabs)) {
+		throw new Error("Resource rail drifted: " + resourceTabs);
 	}
-	pass("8. Activity stays in Manage; the Figma resource index remains four slots", resourceTabs);
+	pass("8. Activity stays in Manage; the resource rail keeps its fixed slots", resourceTabs);
 
 	// ------------------------------------------------------------ workbench still intact
-	await alex.waitFor('document.querySelector(".tree") !== null', "collections tree");
-	await alex.waitFor('document.querySelectorAll(".tree-label").length > 0', "collection titles");
 	// Expand the first collection, then open one of its requests: the workbench
 	// renders the request builder once a request row is opened.
-	await alex.click(".tree .tree-label", "shared collection");
-	await alex.waitFor('document.querySelectorAll(".tree-row").length > 3', "collection expanded");
-	const openedRequest = await alex.evaluate(`(() => {
-		const row = [...document.querySelectorAll(".tree-row")].find((node) => /GET|POST|PATCH|DELETE/.test(node.textContent) && node.querySelector(".tree-label"));
-		if (!row) return false;
-		row.querySelector(".tree-label").click();
-		return true;
-	})()`);
-	if (!openedRequest) throw new Error("Alex: could not open a shared request");
-	await alex.waitFor('document.querySelector(".request-builder") !== null', "request builder");
+	await openFirstRequest(alex);
 	pass("9. The Phase 30 workbench still opens a shared collection with a request builder");
 
 	// ------------------------------------------------------------ OWNER demotes Jordan to VIEWER (UI)
 	await openManage(alex);
-	const openedRole = await alex.evaluate(`(() => {
-		const row = [...document.querySelectorAll(".workspace-modal .member-row")].find((n) => n.textContent.includes("Jordan"));
-		if (!row) return false;
-		const trigger = row.querySelector(".member-role .select-menu-trigger");
-		if (!trigger) return false;
-		trigger.click();
-		return true;
-	})()`);
-	if (!openedRole) throw new Error("Could not open Jordan's role control");
-	const choseViewer = await alex.evaluate(`(() => {
-		const option = [...document.querySelectorAll(".member-role [role=option]")].find((n) => n.textContent.trim().startsWith("Viewer"));
-		if (!option) return false;
-		option.click();
-		return true;
-	})()`);
-	if (!choseViewer) throw new Error("Could not choose the Viewer role");
+	await setJordanRole(alex, "VIEWER");
 	await alex.retry(
-		() => alex.evaluate('[...document.querySelectorAll(".workspace-modal .member-row")].some((n) => n.textContent.includes("Jordan") && /Viewer/.test(n.textContent))'),
+		() => alex.evaluate('[...document.querySelectorAll("[data-testid=workspace-dialog] [data-testid=member-row]")].some((n) => n.textContent.includes("Jordan") && n.querySelector("select[data-testid=member-role]")?.selectedOptions[0]?.textContent.trim() === "Viewer")'),
 		"role change to Viewer",
 	);
 	pass("10. Alex demotes Jordan to Viewer through the real Manage dialog");
@@ -473,47 +510,30 @@ await (async () => {
 	// Reloading Jordan's page shows the same truth in the UI: read-only banner and
 	// a disabled Send control. The client fails closed from the server's role.
 	await jordan.reload();
-	await jordan.waitFor('document.querySelector(".app-shell") !== null', "jordan reloaded");
+	await jordan.waitFor('document.querySelector("[data-testid=app-shell]") !== null', "jordan reloaded");
 	// A viewer still *reads* shared definitions; opening a request must show a
 	// disabled Send control rather than a working one.
-	await jordan.waitFor('document.querySelector(".workspace-readonly-banner") !== null', "viewer read-only banner");
-	await jordan.evaluate('(() => { const l = document.querySelector(".tree .tree-label"); if (l) l.click(); return true; })()');
-	await jordan.waitFor('document.querySelectorAll(".tree-row").length > 3', "jordan tree expanded");
-	await jordan.evaluate(`(() => {
-		const row = [...document.querySelectorAll(".tree-row")].find((node) => /GET|POST|PATCH|DELETE/.test(node.textContent) && node.querySelector(".tree-label"));
-		if (!row) return false;
-		row.querySelector(".tree-label").click();
-		return true;
-	})()`);
-	await jordan.waitFor('document.querySelector(".request-builder") !== null', "jordan request builder");
-	await jordan.waitFor('document.querySelector(".send-button") !== null', "jordan send control");
-	const sendDisabled = await jordan.evaluate('document.querySelector(".send-button")?.disabled ?? null');
+	await jordan.waitFor('document.querySelector("[data-testid=workspace-readonly]") !== null', "viewer read-only banner");
+	await openFirstRequest(jordan);
+	await jordan.waitFor('document.querySelector("[data-testid=send-button]") !== null', "jordan send control");
+	const sendDisabled = await jordan.evaluate('document.querySelector("[data-testid=send-button]")?.disabled ?? null');
 	if (sendDisabled !== true) throw new Error("Viewer's Send control was not disabled in the other browser");
-	const viewerBanner = await jordan.evaluate('document.querySelector(".workspace-readonly-banner").textContent.replace(/\\s+/g, " ").trim()');
+	const viewerBanner = await jordan.evaluate('document.querySelector("[data-testid=workspace-readonly]").textContent.replace(/\\s+/g, " ").trim()');
 	pass("12. The other browser renders the viewer read-only state", `banner="${viewerBanner.slice(0, 55)}" Send disabled`);
 
 	// ------------------------------------------------------------ restore EDITOR
 	await openManage(alex);
-	await alex.evaluate(`(() => {
-		const row = [...document.querySelectorAll(".workspace-modal .member-row")].find((n) => n.textContent.includes("Jordan"));
-		row.querySelector(".member-role .select-menu-trigger").click();
-		return true;
-	})()`);
-	const choseEditor = await alex.evaluate(`(() => {
-		const option = [...document.querySelectorAll(".member-role [role=option]")].find((n) => n.textContent.trim().startsWith("Editor"));
-		if (!option) return false;
-		option.click();
-		return true;
-	})()`);
-	if (!choseEditor) throw new Error("Could not choose the Editor role");
+	await setJordanRole(alex, "EDITOR");
 	await alex.retry(
-		() => alex.evaluate('[...document.querySelectorAll(".workspace-modal .member-row")].some((n) => n.textContent.includes("Jordan") && /Editor/.test(n.textContent))'),
+		() => alex.evaluate('[...document.querySelectorAll("[data-testid=workspace-dialog] [data-testid=member-row]")].some((n) => n.textContent.includes("Jordan") && n.querySelector("select[data-testid=member-role]")?.selectedOptions[0]?.textContent.trim() === "Editor")'),
 		"role restored to Editor",
 	);
 	await alex.escape();
 	await jordan.reload();
-	await jordan.waitFor('document.querySelector(".app-shell") !== null', "jordan reloaded");
-	await jordan.retry(() => jordan.evaluate('document.querySelector(".workspace-readonly-banner") === null'), "read-only banner cleared");
+	await jordan.waitFor('document.querySelector("[data-testid=app-shell]") !== null', "jordan reloaded");
+	// Wait for the role badge first so an unloaded role cannot pass as "cleared".
+	await jordan.retry(async () => /Editor/.test(await workspaceLabel(jordan)), "jordan role badge shows Editor");
+	await jordan.retry(() => jordan.evaluate('document.querySelector("[data-testid=workspace-readonly]") === null'), "read-only banner cleared");
 	pass("13. Restoring Editor immediately re-enables the other browser");
 
 	// A unique name keeps each run independent of the previous one.
@@ -561,9 +581,10 @@ await (async () => {
 	// ------------------------------------------------------------ shared definition visible across users
 	// Jordan's browser re-reads the shared workspace and now sees Alex's rename.
 	await jordan.reload();
-	await jordan.waitFor('document.querySelector(".app-shell") !== null', "jordan reloaded");
+	await jordan.waitFor('document.querySelector("[data-testid=app-shell]") !== null', "jordan reloaded");
+	await showCollections(jordan);
 	await jordan.retry(
-		() => jordan.evaluate(`document.querySelector(".tree")?.textContent.includes(${JSON.stringify(sharedName)}) === true`),
+		() => jordan.evaluate(`document.querySelector("[data-testid=navigator] ul[aria-label=Collections]")?.textContent.includes(${JSON.stringify(sharedName)}) === true`),
 		"Alex's rename visible in Jordan's browser",
 	);
 	pass("15. A shared definition change by one user becomes visible to the other");
@@ -577,10 +598,20 @@ await (async () => {
 		return true;
 	})()`);
 	if (!removeClicked) throw new Error("Could not use Jordan's Remove control");
-	// Removal goes straight through the workspace mutation pipeline (no extra
-	// confirmation step); the member list is the observable result.
+	// The redesign asks for confirmation before removal; confirm it, then the
+	// member list is the observable result.
 	await alex.retry(
-		() => alex.evaluate('![...document.querySelectorAll(".workspace-modal .member-row")].some((n) => n.textContent.includes("Jordan"))'),
+		() =>
+			alex.evaluate(`(() => {
+				const button = [...document.querySelectorAll("dialog[open] button")].find((b) => !b.disabled && b.textContent.trim() === "Remove member");
+				if (!button) return false;
+				button.click();
+				return true;
+			})()`),
+		"confirm Remove member",
+	);
+	await alex.retry(
+		() => alex.evaluate('document.querySelectorAll("[data-testid=workspace-dialog] [data-testid=member-row]").length > 0 && ![...document.querySelectorAll("[data-testid=workspace-dialog] [data-testid=member-row]")].some((n) => n.textContent.includes("Jordan"))'),
 		"Jordan removed",
 	);
 	pass("16. Alex removes Jordan through the Manage dialog");
@@ -693,7 +724,7 @@ await (async () => {
 		for (const theme of ["light", "dark"]) {
 			const current = await context.evaluate('document.documentElement.dataset.theme || "dark"');
 			if (current !== theme) {
-				await context.click('[aria-label^="Switch to "]', `${label} theme toggle`);
+				await context.click("[data-testid=theme-toggle]", `${label} theme toggle`);
 				await sleep(300);
 			}
 			await context.retry(

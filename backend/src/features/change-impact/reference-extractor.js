@@ -5,6 +5,8 @@
 // A reference that cannot be proven from a literal is reported as dynamic so the
 // graph can mark it unknown instead of inventing an edge.
 
+import { authTemplates, bodyTemplates } from "../../shared/utils/request-model.js";
+
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 const PLACEHOLDER_OPEN = /\{\{/g;
 const VARIABLE_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -222,48 +224,40 @@ export function collectRequestReferences(request) {
 	for (const key of url.keys) push("url", key);
 
 	for (const row of request?.query ?? []) {
+		const foundKey = extractPlaceholders(row?.key);
+		if (foundKey.malformed) malformed.push({ field: "query", rowId: row?.id ?? null });
+		for (const key of foundKey.keys) push("query", key, row?.id ?? null);
 		const found = extractPlaceholders(row?.value);
 		if (found.malformed) malformed.push({ field: "query", rowId: row?.id ?? null });
 		for (const key of found.keys) push("query", key, row?.id ?? null);
 	}
 
+	for (const row of request?.pathVariables ?? []) {
+		const found = extractPlaceholders(row?.value);
+		if (found.malformed) malformed.push({ field: "url", rowId: row?.id ?? null });
+		for (const key of found.keys) push("url", key, row?.id ?? null);
+	}
+
 	for (const row of request?.headers ?? []) {
+		const foundKey = extractPlaceholders(row?.key);
+		if (foundKey.malformed) malformed.push({ field: "headers", rowId: row?.id ?? null });
+		for (const key of foundKey.keys) push("headers", key, row?.id ?? null);
 		const found = extractPlaceholders(row?.value);
 		if (found.malformed) malformed.push({ field: "headers", rowId: row?.id ?? null });
 		for (const key of found.keys) push("headers", key, row?.id ?? null);
 	}
 
-	const body = request?.body ?? { mode: "none" };
-	if (body.mode === "json" || body.mode === "text") {
-		const found = extractPlaceholders(body.text);
-		if (found.malformed) malformed.push({ field: "body" });
-		for (const key of found.keys) push("body", key);
-	}
-	if (body.mode === "urlencoded") {
-		for (const row of body.rows ?? []) {
-			const found = extractPlaceholders(row?.value);
-			if (found.malformed) malformed.push({ field: "body.rows", rowId: row?.id ?? null });
-			for (const key of found.keys) push("body.rows", key, row?.id ?? null);
-		}
+	for (const { value, row } of bodyTemplates(request?.body)) {
+		const name = row ? "body.rows" : "body";
+		const found = extractPlaceholders(value);
+		if (found.malformed) malformed.push(row ? { field: name, rowId: row.id ?? null } : { field: name });
+		for (const key of found.keys) push(name, key, row?.id ?? null);
 	}
 
-	const auth = request?.auth ?? { mode: "none" };
-	if (auth.mode === "bearer") {
-		const found = extractPlaceholders(auth.tokenTemplate);
-		if (found.malformed) malformed.push({ field: "auth.tokenTemplate" });
-		for (const key of found.keys) push("auth.tokenTemplate", key);
-	}
-	if (auth.mode === "basic") {
-		for (const field of ["usernameTemplate", "passwordTemplate"]) {
-			const found = extractPlaceholders(auth[field]);
-			if (found.malformed) malformed.push({ field: `auth.${field}` });
-			for (const key of found.keys) push(`auth.${field}`, key);
-		}
-	}
-	if (auth.mode === "apiKey") {
-		const found = extractPlaceholders(auth.valueTemplate);
-		if (found.malformed) malformed.push({ field: "auth.valueTemplate" });
-		for (const key of found.keys) push("auth.valueTemplate", key);
+	for (const [field, value] of authTemplates(request?.auth)) {
+		const found = extractPlaceholders(value);
+		if (found.malformed) malformed.push({ field: `auth.${field}` });
+		for (const key of found.keys) push(`auth.${field}`, key);
 	}
 
 	return { references, malformed };

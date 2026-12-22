@@ -1,0 +1,177 @@
+/* Workspace switcher, workspace sheet (members, activity) and create dialog. */
+
+.wsswitch {
+	min-width: 0;
+}
+
+.wsswitch .btn__label {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.wsswitch__name {
+	max-width: 22ch;
+	overflow: hidden;
+	font-weight: var(--weight-medium);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+	.wsswitch__name {
+		max-width: 12ch;
+	}
+
+	.wsswitch__role {
+		display: none;
+	}
+}
+
+/* Sheet and dialog: the wrapper only carries the test hook. */
+.wsdialog {
+	display: contents;
+}
+
+.wsdialog__rename {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: var(--space-3);
+}
+
+.wsdialog__rename > .field {
+	flex: 1 1 220px;
+}
+
+.wsdialog__members td {
+	vertical-align: middle;
+}
+
+.wsdialog__who {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+
+.wsdialog__who-name {
+	font-weight: var(--weight-medium);
+	overflow-wrap: anywhere;
+}
+
+.wsdialog__who-email {
+	color: var(--ink-soft);
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+
+.wsdialog__cell-action {
+	width: 1%;
+	text-align: right;
+	white-space: nowrap;
+}
+
+.wsdialog__invite {
+	display: grid;
+	gap: var(--space-3);
+	padding-top: var(--space-5);
+	border-top: 1px solid var(--rule);
+}
+
+.wsdialog__invite-fields {
+	display: grid;
+	grid-template-columns: minmax(0, 2fr) minmax(140px, 1fr);
+	gap: var(--space-3);
+	align-items: start;
+}
+
+@media (max-width: 520px) {
+	.wsdialog__invite-fields {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* Activity timeline */
+
+.wsactivity {
+	display: grid;
+	gap: var(--space-4);
+}
+
+.wsactivity__list {
+	position: relative;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.wsactivity__entry {
+	position: relative;
+	display: grid;
+	grid-template-columns: 16px minmax(0, 1fr);
+	gap: var(--space-3);
+	padding-bottom: var(--space-4);
+}
+
+.wsactivity__entry::before {
+	position: absolute;
+	top: 14px;
+	bottom: 0;
+	left: 7px;
+	width: 1px;
+	background: var(--rule);
+	content: "";
+}
+
+.wsactivity__entry:last-child::before {
+	display: none;
+}
+
+.wsactivity__dot {
+	width: 9px;
+	height: 9px;
+	margin: 5px 0 0 3px;
+	border: 1px solid var(--rule-strong);
+	border-radius: var(--radius-round);
+	background: var(--sheet);
+}
+
+.wsactivity__body {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	justify-items: start;
+}
+
+.wsactivity__title {
+	font-weight: var(--weight-medium);
+}
+
+.wsactivity__summary {
+	color: var(--ink);
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+
+.wsactivity__meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-3);
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+}
+
+.wsactivity__link {
+	margin-left: calc(var(--space-2) * -1);
+}
+
+.wsactivity__more {
+	display: flex;
+	justify-content: center;
+}
+
+/* Space between the section tabs and their content. */
+.wsdialog .tabs__panel {
+	padding-top: var(--space-4);
+}

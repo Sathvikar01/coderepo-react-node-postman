@@ -23,7 +23,8 @@
 import { z } from "zod";
 import { LIMITS, utf8Bytes } from "../../shared/utils/limits.js";
 import { nameKey } from "../../shared/utils/names.js";
-import { CREDENTIAL_REFERENCE, METHODS } from "../../shared/utils/schemas.js";
+import { NO_BODY_METHODS, OAUTH2_GRANTS } from "../../shared/utils/request-model.js";
+import { checkCredentialReferences, methodSchema } from "../../shared/utils/schemas.js";
 import { SENSITIVE_MATCH_HEADERS } from "../mocks/mock-matcher.js";
 
 export const TRACER_PROJECT_KIND = "tracer.project";
@@ -53,6 +54,16 @@ const portableRowSchema = z
 		key: limitedText(LIMITS.rowKeyBytes, "Row keys"),
 		value: limitedText(LIMITS.rowValueBytes, "Row values"),
 		enabled: z.boolean().default(true),
+	})
+	.passthrough();
+
+// A project stores which file a body used, and its hash. It never stores the bytes.
+const portableFileSchema = z
+	.object({
+		name: z.string().min(1).max(LIMITS.fileName),
+		contentType: z.string().max(200).default("application/octet-stream"),
+		size: z.number().int().min(0).max(LIMITS.fileBytes),
+		sha256: z.string().regex(/^[a-f\d]{64}$/),
 	})
 	.passthrough();
 
@@ -102,6 +113,18 @@ const portableBodySchema = z.discriminatedUnion("mode", [
 		.object({ mode: z.literal("text"), text: z.string(), contentType: z.string().trim().max(200).default("text/plain") })
 		.passthrough(),
 	z.object({ mode: z.literal("urlencoded"), rows: z.array(portableRowSchema).max(LIMITS.rowsPerList) }).passthrough(),
+	z
+		.object({
+			mode: z.literal("formdata"),
+			rows: z
+				.array(portableRowSchema.extend({ type: z.enum(["text", "file"]).default("text"), file: portableFileSchema.nullable().optional() }))
+				.max(LIMITS.rowsPerList),
+		})
+		.passthrough(),
+	z.object({ mode: z.literal("binary"), file: portableFileSchema.nullable().default(null) }).passthrough(),
+	z
+		.object({ mode: z.literal("graphql"), query: z.string(), variables: z.string().default(""), operationName: z.string().max(200).default("") })
+		.passthrough(),
 ]);
 
 const portableAuthSchema = z.discriminatedUnion("mode", [
@@ -115,6 +138,21 @@ const portableAuthSchema = z.discriminatedUnion("mode", [
 			key: z.string().trim().min(1).max(256),
 			valueTemplate: z.string().max(8192),
 			in: z.enum(["header", "query"]),
+		})
+		.passthrough(),
+	z.object({ mode: z.literal("digest"), usernameTemplate: z.string().max(8192), passwordTemplate: z.string().max(8192) }).passthrough(),
+	z
+		.object({
+			mode: z.literal("oauth2"),
+			grant: z.enum(OAUTH2_GRANTS),
+			authorizationUrlTemplate: z.string().max(8192).default(""),
+			tokenUrlTemplate: z.string().max(8192),
+			clientIdTemplate: z.string().max(8192),
+			clientSecretTemplate: z.string().max(8192).default(""),
+			usernameTemplate: z.string().max(8192).default(""),
+			passwordTemplate: z.string().max(8192).default(""),
+			scopeTemplate: z.string().max(8192).default(""),
+			clientAuth: z.enum(["header", "body"]).default("header"),
 		})
 		.passthrough(),
 ]);
@@ -140,9 +178,10 @@ export const portableRequestSchema = z
 		id: idSchema,
 		folderId: z.union([idSchema, z.null()]).default(null),
 		name: z.string().trim().min(1).max(LIMITS.name),
-		method: z.enum(METHODS),
+		method: methodSchema,
 		urlTemplate: limitedText(LIMITS.urlBytes, "URL templates"),
 		query: z.array(portableRowSchema).max(LIMITS.rowsPerList),
+		pathVariables: z.array(portableRowSchema).max(LIMITS.rowsPerList).optional(),
 		headers: z.array(portableRowSchema).max(LIMITS.rowsPerList),
 		body: portableBodySchema,
 		auth: portableAuthSchema,
@@ -152,17 +191,9 @@ export const portableRequestSchema = z
 	})
 	.passthrough()
 	.superRefine((request, context) => {
-		if (["GET", "HEAD"].includes(request.method) && request.body.mode !== "none")
+		if (NO_BODY_METHODS.includes(request.method) && request.body.mode !== "none")
 			context.addIssue({ code: "custom", path: ["body"], message: `${request.method} requests cannot include a body.` });
-		if (request.auth.mode === "bearer" && !CREDENTIAL_REFERENCE.test(request.auth.tokenTemplate))
-			context.addIssue({ code: "custom", path: ["auth", "tokenTemplate"], message: "Portable bearer credentials must use a variable reference." });
-		if (
-			request.auth.mode === "basic" &&
-			(!CREDENTIAL_REFERENCE.test(request.auth.usernameTemplate) || !CREDENTIAL_REFERENCE.test(request.auth.passwordTemplate))
-		)
-			context.addIssue({ code: "custom", path: ["auth"], message: "Portable basic credentials must use variable references." });
-		if (request.auth.mode === "apiKey" && !CREDENTIAL_REFERENCE.test(request.auth.valueTemplate))
-			context.addIssue({ code: "custom", path: ["auth", "valueTemplate"], message: "Portable API-key credentials must use a variable reference." });
+		checkCredentialReferences(request.auth, context, "Portable");
 		if (utf8Bytes(JSON.stringify(request)) > LIMITS.requestJsonBytes)
 			context.addIssue({ code: "custom", message: "A portable request is limited to 128 KiB." });
 	});
@@ -216,7 +247,7 @@ const portableExampleRuleSchema = z
 
 const portableExampleMatchSchema = z
 	.object({
-		method: z.enum(METHODS),
+		method: methodSchema,
 		path: limitedText(2048, "Example match paths").default(""),
 		query: z.array(portableExampleRuleSchema).max(LIMITS.rowsPerList).default([]),
 		headers: z.array(portableExampleRuleSchema).max(LIMITS.rowsPerList).default([]),

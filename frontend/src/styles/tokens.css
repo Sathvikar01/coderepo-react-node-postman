@@ -1,0 +1,173 @@
+/*
+ * Tracer design tokens: "Trace rail".
+ * Ink on cool paper. One thread links request, response and verdict.
+ * Components use the semantic tokens below, never raw hex values.
+ */
+
+:root {
+	/* Type */
+	--font-ui: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+	--font-code: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+
+	--text-xs: 0.75rem; /* 12px: counters, captions */
+	--text-sm: 0.8125rem; /* 13px: dense data, secondary text */
+	--text-md: 0.875rem; /* 14px: body and controls */
+	--text-lg: 1rem; /* 16px: section titles */
+	--text-xl: 1.25rem; /* 20px: dialog titles */
+	--text-2xl: 1.75rem; /* 28px: page titles */
+	--text-3xl: 2.5rem; /* 40px: sign-in display */
+
+	--leading-tight: 1.2;
+	--leading-snug: 1.35;
+	--leading-body: 1.5;
+
+	--weight-regular: 420;
+	--weight-medium: 520;
+	--weight-semibold: 620;
+	--weight-bold: 700;
+
+	/* Space: 4px grid */
+	--space-1: 4px;
+	--space-2: 8px;
+	--space-3: 12px;
+	--space-4: 16px;
+	--space-5: 20px;
+	--space-6: 24px;
+	--space-8: 32px;
+	--space-10: 40px;
+	--space-12: 48px;
+
+	/* Radius hierarchy: stamps < controls < panels < overlays */
+	--radius-stamp: 2px;
+	--radius-control: 6px;
+	--radius-panel: 8px;
+	--radius-overlay: 12px;
+	--radius-round: 999px;
+
+	/* Sizes */
+	--control-h: 32px;
+	--control-h-sm: 28px;
+	--control-h-lg: 40px;
+	--header-h: 52px;
+	--rail-w: 68px;
+	--navigator-w: 296px;
+	--tabstrip-h: 40px;
+	--trace-gutter: 28px;
+
+	/* Motion */
+	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+	--dur-press: 120ms;
+	--dur-fast: 160ms;
+	--dur-base: 220ms;
+	--dur-sheet: 320ms;
+
+	/* Layers */
+	--z-header: 20;
+	--z-drawer: 40;
+	--z-popover: 60;
+	--z-toast: 80;
+}
+
+/* Light: cool paper, navy ink. `[data-theme="light"]` on any element pins a
+   subtree to light (the sign-in page is always light). */
+:root,
+:root[data-theme="light"],
+[data-theme="light"] {
+	color-scheme: light;
+
+	--paper: #edf0f4; /* app canvas */
+	--paper-deep: #e3e8ef; /* rail, wells */
+	--sheet: #ffffff; /* work surfaces */
+	--sheet-raised: #ffffff; /* overlays */
+	--sheet-hover: #f3f5f9;
+	--sheet-selected: #e6ecfb;
+
+	--ink: #13213a; /* primary text, primary action */
+	--ink-soft: #4f5c72; /* secondary text, 6.6:1 on sheet */
+	--ink-faint: #6d788b; /* placeholders, 4.6:1 on sheet */
+	--ink-inverse: #ffffff;
+
+	--rule: #d3d9e2; /* hairlines */
+	--rule-strong: #b7c0cd; /* control borders */
+
+	--signal: #2f5ce8; /* focus, selection, links */
+	--signal-soft: #e3e9fc;
+	--signal-ink: #1f46c4;
+
+	--ok: #12775a;
+	--ok-soft: #e1f3ec;
+	--warn: #935700;
+	--warn-soft: #fbf0dc;
+	--fail: #bf2f28;
+	--fail-soft: #fbe6e4;
+	--neutral-soft: #e9edf2;
+
+	--method-get: #12775a;
+	--method-post: #a14f00;
+	--method-put: #2f5ce8;
+	--method-patch: #087489;
+	--method-delete: #bf2f28;
+	--method-other: #4f5c72;
+
+	--code-key: #1f46c4;
+	--code-string: #12775a;
+	--code-number: #a14f00;
+	--code-literal: #9c2a6f;
+	--code-punct: #6d788b;
+
+	--focus-ring: 0 0 0 2px var(--sheet), 0 0 0 4px var(--signal);
+	--shadow-popover: 0 1px 2px rgb(19 33 58 / 8%), 0 8px 24px -6px rgb(19 33 58 / 22%);
+	--shadow-overlay: 0 2px 6px rgb(19 33 58 / 8%), 0 24px 64px -12px rgb(19 33 58 / 32%);
+	--scrim: rgb(19 33 58 / 38%);
+}
+
+/* Dark: night paper, chalk ink */
+:root[data-theme="dark"] {
+	color-scheme: dark;
+
+	--paper: #0b111b;
+	--paper-deep: #080d15;
+	--sheet: #111927;
+	--sheet-raised: #172133;
+	--sheet-hover: #18233a;
+	--sheet-selected: #1c2c52;
+
+	--ink: #e4eaf4;
+	--ink-soft: #a3afc3;
+	--ink-faint: #7f8ba0;
+	--ink-inverse: #0b111b;
+
+	--rule: #222e43;
+	--rule-strong: #34425b;
+
+	--signal: #7c9bff;
+	--signal-soft: #1b2a52;
+	--signal-ink: #a8bcff;
+
+	--ok: #4bc596;
+	--ok-soft: #0f2c24;
+	--warn: #e9ac43;
+	--warn-soft: #33260f;
+	--fail: #ff7a6e;
+	--fail-soft: #3a1714;
+	--neutral-soft: #1b2436;
+
+	--method-get: #4bc596;
+	--method-post: #f0a252;
+	--method-put: #8eaaff;
+	--method-patch: #4cc6d9;
+	--method-delete: #ff7a6e;
+	--method-other: #a3afc3;
+
+	--code-key: #9db4ff;
+	--code-string: #6fd3ab;
+	--code-number: #f0b36a;
+	--code-literal: #f28fc6;
+	--code-punct: #7f8ba0;
+
+	--shadow-popover: 0 1px 2px rgb(0 0 0 / 40%), 0 10px 28px -6px rgb(0 0 0 / 60%);
+	--shadow-overlay: 0 2px 8px rgb(0 0 0 / 40%), 0 28px 72px -12px rgb(0 0 0 / 70%);
+	--scrim: rgb(3 6 12 / 62%);
+}

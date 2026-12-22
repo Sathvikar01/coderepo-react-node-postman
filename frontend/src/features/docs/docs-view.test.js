@@ -45,9 +45,10 @@ const markup = (overrides = {}) => renderToStaticMarkup(<DocsView collection={co
 describe("docs view: structure", () => {
 	test("renders a labelled dialog with the collection name and revision", () => {
 		const html = markup();
-		expect(html).toContain('aria-labelledby="docs-title"');
-		expect(html).toContain('<h2 id="docs-title">Orders API</h2>');
-		expect(html).toContain("revision 3");
+		const heading = html.match(/<h2[^>]*id="([^"]+)"[^>]*>Orders API<\/h2>/);
+		expect(heading).not.toBeNull();
+		expect(html).toContain(`aria-labelledby="${heading[1]}"`);
+		expect(html).toContain("Revision 3");
 		expect(html).toContain("Generated from the saved collection");
 		expect(html).toContain("Unsaved edits and send-only auth are never included");
 	});
@@ -108,14 +109,14 @@ describe("docs view: structure", () => {
 		});
 		expect(html).toContain("Response examples");
 		expect(html).toContain("Paid order");
-		expect(html).toContain("status 200");
+		expect(html).toContain('<span class="num">200</span>');
 		expect(html).toContain("Copy example body to clipboard");
 	});
 
 	test("shows an empty state for a collection without requests", () => {
 		const html = markup({ requests: [] });
 		expect(html).toContain("This collection has no saved requests yet");
-		expect(html).not.toContain('class="docs-request"');
+		expect(html).not.toContain('class="docsv__request"');
 	});
 });
 

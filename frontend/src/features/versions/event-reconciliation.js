@@ -21,8 +21,20 @@ export function isOwnSessionEvent(event, clientOrigin) {
 // `dirty` describes whether any open tab for the touched resource has unsaved
 // edits. A remote write while dirty must surface the conflict banner and never
 // overwrite the draft; a remote write while clean may simply follow the tip.
-export function classifyResourceEvent(event, { clientOrigin = null, dirty = false } = {}) {
+//
+// `seen` is the oldest revision that this session shows for the resource. The
+// stream sends recent events again after a reload, and those are not news.
+export function classifyResourceEvent(event, { clientOrigin = null, dirty = false, seen = null } = {}) {
 	if (!event?.action) return RESOURCE_EVENT.IGNORE;
+	if (seen && event.revision && event.revision <= seen) return RESOURCE_EVENT.IGNORE;
 	if (isOwnSessionEvent(event, clientOrigin)) return RESOURCE_EVENT.SELF;
 	return dirty ? RESOURCE_EVENT.NOTICE : RESOURCE_EVENT.APPLY;
+}
+
+// The text for a change by another session, or null when it is not news here.
+// `shown` is the revision on screen before the reload. Without it, this session
+// did not show the resource, so the change is only a new or already deleted item.
+export function remoteUpdateText(event, shown, fresh) {
+	if (!shown || !fresh || !/\.(updated|restored)$/.test(event?.action ?? "")) return null;
+	return `${event.actorName ?? "A collaborator"} updated ${fresh.name} · v${fresh.revision}.`;
 }

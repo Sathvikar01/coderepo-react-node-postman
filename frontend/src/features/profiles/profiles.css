@@ -1,0 +1,117 @@
+/* profiles: the profile picker page */
+
+.profiles {
+	display: grid;
+	place-items: center;
+	min-height: 100dvh;
+	padding: var(--space-6) var(--space-4);
+	background: var(--paper);
+}
+
+.profiles__sheet {
+	display: grid;
+	gap: var(--space-5);
+	width: 100%;
+	max-width: 440px;
+	padding: var(--space-8) var(--space-6) var(--space-5);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-panel);
+	background: var(--sheet);
+}
+
+.profiles__head {
+	display: grid;
+	gap: var(--space-2);
+}
+
+.profiles__brand {
+	color: var(--ink-soft);
+	font-size: var(--text-md);
+	font-weight: var(--weight-semibold);
+}
+
+.profiles__title {
+	font-size: var(--text-2xl);
+	font-weight: var(--weight-semibold);
+	line-height: var(--leading-tight);
+}
+
+.profiles__lede {
+	color: var(--ink-soft);
+	font-size: var(--text-md);
+}
+
+.profiles__list {
+	border-block: 1px solid var(--rule);
+}
+
+.profiles__choice {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	width: 100%;
+	min-height: 60px;
+	padding: var(--space-3) var(--space-2);
+	border: 0;
+	border-radius: var(--radius-control);
+	background: transparent;
+	color: var(--ink);
+	text-align: left;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.profiles__choice:hover {
+		background: var(--sheet-hover);
+	}
+
+	.profiles__choice:hover .profiles__chevron {
+		color: var(--ink);
+	}
+}
+
+.profiles__identity {
+	display: grid;
+	flex: 1;
+	gap: 2px;
+	min-width: 0;
+}
+
+.profiles__name {
+	overflow: hidden;
+	font-size: var(--text-md);
+	font-weight: var(--weight-medium);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.profiles__email {
+	overflow: hidden;
+	color: var(--ink-soft);
+	font-size: var(--text-sm);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.profiles__chevron {
+	color: var(--ink-faint);
+}
+
+.profiles__foot {
+	display: flex;
+	justify-content: flex-start;
+}
+
+@media (max-width: 480px) {
+	.profiles {
+		place-items: start stretch;
+		padding: 0;
+	}
+
+	.profiles__sheet {
+		max-width: none;
+		min-height: 100dvh;
+		padding: var(--space-8) var(--space-4) var(--space-5);
+		border: 0;
+		border-radius: 0;
+	}
+}

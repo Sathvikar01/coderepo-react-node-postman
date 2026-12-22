@@ -1,3 +1,4 @@
+import { authTemplates } from "../../shared/utils/request-model.js";
 import { fingerprintOf } from "../history/fingerprint.js";
 
 export const EXECUTION_RECEIPT_KIND = "tracer.execution-receipt";
@@ -22,10 +23,10 @@ function references(value) {
 
 function authEvidence(compiled, request) {
 	const auth = compiled?.authTemplate ?? request?.auth ?? { mode: "none" };
-	const values = [];
-	if (auth.mode === "bearer") values.push(auth.tokenTemplate);
-	if (auth.mode === "basic") values.push(auth.usernameTemplate, auth.passwordTemplate);
-	if (auth.mode === "apiKey") values.push(auth.valueTemplate);
+	// The key name of an API key is not a credential, so it is not evidence of one.
+	const values = authTemplates(auth)
+		.filter(([field]) => field !== "key")
+		.map(([, value]) => value);
 	return {
 		mode: compiled?.authMode ?? auth.mode ?? "none",
 		source: compiled?.authSource ?? (auth.mode === "inherit" ? "collection" : "request"),
@@ -33,9 +34,19 @@ function authEvidence(compiled, request) {
 	};
 }
 
-function queryKeys(url) {
+// A key or header name can come from a variable, so a secret value can end up
+// in it. Names are lower-cased here, so the match is case-insensitive.
+function redactName(name, values = []) {
+	let output = String(name ?? "").toLowerCase();
+	for (const secret of values ?? []) {
+		if (secret && secret.length >= 3) output = output.split(String(secret).toLowerCase()).join("[REDACTED]");
+	}
+	return output;
+}
+
+function queryKeys(url, values) {
 	try {
-		return [...new URL(String(url ?? "")).searchParams.keys()].map((key) => key.toLowerCase());
+		return [...new URL(String(url ?? "")).searchParams.keys()].map((key) => redactName(key, values));
 	} catch {
 		return [];
 	}
@@ -61,8 +72,8 @@ function redactDisplayUrl(url, redaction = {}) {
 	return output;
 }
 
-function headerNames(headers) {
-	return (headers ?? []).map((header) => String(header?.name ?? "").trim().toLowerCase()).filter(Boolean);
+function headerNames(headers, values) {
+	return (headers ?? []).map((header) => redactName(String(header?.name ?? "").trim(), values)).filter(Boolean);
 }
 
 function headerContract(headers) {
@@ -183,8 +194,8 @@ export function buildExecutionReceipt(input) {
 			executedUrl,
 			authoredFingerprint,
 			compiledFingerprint,
-			headerNames: headerNames(compiledHeaders),
-			queryKeys: queryKeys(compiled?.url),
+			headerNames: headerNames(compiledHeaders, compiled?.redaction?.values),
+			queryKeys: queryKeys(compiled?.url, compiled?.redaction?.values),
 			body: requestBodyEvidence(compiled, request),
 			auth: authEvidence(compiled, request),
 			variableSources,

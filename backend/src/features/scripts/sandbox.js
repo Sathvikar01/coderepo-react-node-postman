@@ -1,3 +1,4 @@
+import { types } from "node:util";
 import vm from "node:vm";
 import { LIMITS, utf8Bytes } from "../../shared/utils/limits.js";
 import { scanForbiddenTokens } from "./script-scanner.js";
@@ -65,11 +66,15 @@ const API_SOURCE = `
 		return text.length > __limits.textFieldChars ? text.slice(0, __limits.textFieldChars) : text;
 	}
 	function __describeError(error) {
-		if (error && typeof error === "object" && error.__expectation === true) {
-			return { code: "EXPECTATION_FAILED", message: String(error.message || "Assertion failed.") };
+		try {
+			if (error && typeof error === "object" && error.__expectation === true) {
+				return { code: "EXPECTATION_FAILED", message: String(error.message || "Assertion failed.") };
+			}
+			var message = error && error.message !== undefined ? String(error.message) : String(error);
+			return { code: "SCRIPT_ERROR", message: message || "The script threw an error." };
+		} catch (nested) {
+			return { code: "SCRIPT_ERROR", message: "The script threw a value that cannot be shown." };
 		}
-		var message = error && error.message !== undefined ? String(error.message) : String(error);
-		return { code: "SCRIPT_ERROR", message: message || "The script threw an error." };
 	}
 	function __consoleText(value) {
 		if (value === undefined) return "undefined";
@@ -174,6 +179,162 @@ const API_SOURCE = `
 			},
 		};
 	}
+	function __typeName(value) {
+		if (value === null) return "null";
+		if (Array.isArray(value)) return "array";
+		if (value instanceof RegExp) return "regexp";
+		if (value instanceof Date) return "date";
+		return typeof value;
+	}
+	function __sizeOf(value) {
+		if (typeof value === "string" || Array.isArray(value)) return value.length;
+		if (value && typeof value === "object") return Object.keys(value).length;
+		return null;
+	}
+	function __includes(actual, expected) {
+		if (typeof actual === "string") return actual.indexOf(String(expected)) !== -1;
+		if (Array.isArray(actual)) {
+			for (var index = 0; index < actual.length; index++) if (actual[index] === expected) return true;
+			return false;
+		}
+		if (actual && typeof actual === "object" && expected && typeof expected === "object") {
+			var keys = Object.keys(expected);
+			for (var keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+				if (!__hasOwn.call(actual, keys[keyIndex]) || !__deepEqual(actual[keys[keyIndex]], expected[keys[keyIndex]])) return false;
+			}
+			return true;
+		}
+		return false;
+	}
+	// The assertion chain of Postman: pm.expect(value).to.be.a("string"),
+	// .to.not.equal(1), .to.have.property("id"). Each check returns the chain.
+	function __chain(subject, note) {
+		var state = { actual: subject, not: false, deep: false, response: subject !== null && subject === pmResponse };
+		var chain = function () { return chain; };
+		function check(passed, text) {
+			var negated = state.not;
+			state.not = false;
+			if (Boolean(passed) !== negated) return chain;
+			throw __expectation((note === undefined ? "" : __stringifyValue(note) + ": ") + "expected " + (state.response ? "the response" : __display(state.actual)) + " " + (negated ? "not " : "") + text + ".");
+		}
+		function getter(names, read) {
+			for (var index = 0; index < names.length; index++) Object.defineProperty(chain, names[index], { configurable: true, get: read });
+		}
+		function method(names, run) {
+			for (var index = 0; index < names.length; index++) Object.defineProperty(chain, names[index], { configurable: true, value: run });
+		}
+		getter(["to", "be", "been", "is", "that", "which", "and", "has", "have", "with", "at", "of", "same", "but", "does", "still"], function () { return chain; });
+		getter(["not"], function () { state.not = !state.not; return chain; });
+		getter(["deep"], function () { state.deep = true; return chain; });
+		method(["equal", "equals", "eq"], function (expected) {
+			return check(state.deep ? __deepEqual(state.actual, expected) : state.actual === expected, "to equal " + __display(expected));
+		});
+		method(["eql", "eqls"], function (expected) { return check(__deepEqual(state.actual, expected), "to deeply equal " + __display(expected)); });
+		method(["a", "an"], function (type) {
+			var name = String(type).toLowerCase();
+			return check(__typeName(state.actual) === name, "to be a " + name);
+		});
+		method(["include", "includes", "contain", "contains", "string"], function (expected) { return check(__includes(state.actual, expected), "to include " + __display(expected)); });
+		method(["match", "matches"], function (pattern) {
+			return check((pattern instanceof RegExp ? pattern : new RegExp(String(pattern))).test(String(state.actual)), "to match " + String(pattern));
+		});
+		method(["above", "gt", "greaterThan"], function (limit) { return check(state.actual > limit, "to be above " + __display(limit)); });
+		method(["least", "gte"], function (limit) { return check(state.actual >= limit, "to be at least " + __display(limit)); });
+		method(["below", "lt", "lessThan"], function (limit) { return check(state.actual < limit, "to be below " + __display(limit)); });
+		method(["most", "lte"], function (limit) { return check(state.actual <= limit, "to be at most " + __display(limit)); });
+		method(["within"], function (low, high) { return check(state.actual >= low && state.actual <= high, "to be within " + __display(low) + " and " + __display(high)); });
+		method(["oneOf"], function (list) { return check(Array.isArray(list) && list.indexOf(state.actual) !== -1, "to be one of " + __display(list)); });
+		method(["lengthOf", "length"], function (size) { return check(__sizeOf(state.actual) === size, "to have length " + __display(size)); });
+		method(["property"], function (name, expected) {
+			var holder = state.actual;
+			var present = holder !== null && holder !== undefined && __hasOwn.call(Object(holder), name);
+			var value = present ? holder[name] : undefined;
+			var passed = present && (arguments.length < 2 || (state.deep ? __deepEqual(value, expected) : value === expected));
+			var negated = state.not;
+			check(passed, "to have property " + __display(name) + (arguments.length > 1 ? " with value " + __display(expected) : ""));
+			if (!negated) state.actual = value;
+			return chain;
+		});
+		method(["keys", "key"], function (names) {
+			var list = Array.isArray(names) ? names : Array.prototype.slice.call(arguments);
+			var holder = state.actual && typeof state.actual === "object" ? state.actual : {};
+			var passed = list.every(function (name) { return __hasOwn.call(holder, name); }) && Object.keys(holder).length === list.length;
+			return check(passed, "to have the keys " + __display(list));
+		});
+		method(["members"], function (list) {
+			var actual = Array.isArray(state.actual) ? state.actual.slice() : null;
+			var passed = actual !== null && Array.isArray(list) && actual.length === list.length && list.every(function (item) {
+				for (var index = 0; index < actual.length; index++) if (__deepEqual(actual[index], item)) { actual.splice(index, 1); return true; }
+				return false;
+			});
+			return check(passed, "to have the members " + __display(list));
+		});
+		method(["throw"], function () {
+			var threw = false;
+			try { state.actual(); } catch (error) { threw = true; }
+			return check(threw, "to throw");
+		});
+		getter(["ok"], function () { return state.response ? check(pmResponse.code >= 200 && pmResponse.code < 300, "to be ok") : check(state.actual, "to be truthy"); });
+		getter(["true"], function () { return check(state.actual === true, "to be true"); });
+		getter(["false"], function () { return check(state.actual === false, "to be false"); });
+		getter(["null"], function () { return check(state.actual === null, "to be null"); });
+		getter(["undefined"], function () { return check(state.actual === undefined, "to be undefined"); });
+		getter(["NaN"], function () { return check(state.actual !== state.actual, "to be NaN"); });
+		getter(["exist"], function () { return check(state.actual !== null && state.actual !== undefined, "to exist"); });
+		getter(["empty"], function () { return check(__sizeOf(state.actual) === 0, "to be empty"); });
+		if (state.response) {
+			var statusGroup = function (names, low, high, text) { getter(names, function () { return check(pmResponse.code >= low && pmResponse.code <= high, text); }); };
+			statusGroup(["success"], 200, 299, "to have a 2xx status");
+			statusGroup(["info"], 100, 199, "to have a 1xx status");
+			statusGroup(["redirection"], 300, 399, "to have a 3xx status");
+			statusGroup(["clientError"], 400, 499, "to have a 4xx status");
+			statusGroup(["serverError"], 500, 599, "to have a 5xx status");
+			statusGroup(["error"], 400, 599, "to have an error status");
+			statusGroup(["accepted"], 202, 202, "to have status 202");
+			statusGroup(["badRequest"], 400, 400, "to have status 400");
+			statusGroup(["unauthorized"], 401, 401, "to have status 401");
+			statusGroup(["forbidden"], 403, 403, "to have status 403");
+			statusGroup(["notFound"], 404, 404, "to have status 404");
+			statusGroup(["rateLimited"], 429, 429, "to have status 429");
+			getter(["json"], function () {
+				var passed = true;
+				try { pmResponse.json(); } catch (error) { passed = false; }
+				return check(passed, "to have a JSON body");
+			});
+			method(["status"], function (expected) {
+				var passed = typeof expected === "number" ? pmResponse.code === expected : pmResponse.statusText === expected;
+				return check(passed, "to have status " + __display(expected) + " but received " + pmResponse.code + (pmResponse.statusText ? " " + pmResponse.statusText : ""));
+			});
+			method(["header"], function (name, expected) {
+				var value = pmResponse.headers.get(name);
+				return check(value !== null && (arguments.length < 2 || value === expected), "to have the header " + __display(name) + (arguments.length > 1 ? " with value " + __display(expected) : ""));
+			});
+			method(["body"], function (expected) {
+				return check(arguments.length === 0 ? pmResponse.text() !== "" : pmResponse.text() === __stringifyValue(expected), "to have the expected body");
+			});
+			method(["jsonBody"], function (path, expected) {
+				var body;
+				try { body = pmResponse.json(); } catch (error) { return check(false, "to have a JSON body"); }
+				if (arguments.length === 0) return check(true, "to have a JSON body");
+				if (path && typeof path === "object") return check(__deepEqual(body, path), "to have the expected JSON body");
+				var value = __pathValue(body, path);
+				return check(value !== undefined && (arguments.length < 2 || __deepEqual(value, expected)), "to have the JSON value " + __display(path) + (arguments.length > 1 ? " equal to " + __display(expected) : ""));
+			});
+		}
+		return chain;
+	}
+	// The matchers (toBe, toEqual) and the chain (to.equal) work on the same value.
+	function __expect(value, note) {
+		var chain = __chain(value, note);
+		var matchers = __matchers(value);
+		var names = Object.keys(matchers);
+		for (var index = 0; index < names.length; index++) Object.defineProperty(chain, names[index], { value: matchers[names[index]] });
+		return chain;
+	}
+	__expect.fail = function (message) { throw __expectation(message === undefined ? "The script failed this check." : __stringifyValue(message)); };
+	__registerTest.skip = function (name) {
+		__pushLog("info", ["Skipped test: " + __stringifyValue(name)]);
+	};
 	function __registerTest(name, callback) {
 		var record = { name: __truncate(name), status: "passed", message: null };
 		if (typeof callback !== "function") {
@@ -222,9 +383,10 @@ const API_SOURCE = `
 			}
 			return null;
 		},
+		has: function (name) { return pmRequestHeaders.get(name) !== null; },
 		all: function () {
 			return __requestHeaders.map(function (header) {
-				return { name: header.name, value: header.value };
+				return { name: header.name, key: header.name, value: header.value };
 			});
 		},
 		add: function (name, value) {
@@ -249,9 +411,15 @@ const API_SOURCE = `
 			get: function () { return __input.request.url; },
 			set: function () { throw new Error("Scripts cannot change the request URL."); },
 		});
+		Object.defineProperty(pmRequest, "body", {
+			enumerable: true,
+			get: function () { return __input.request.body || { mode: "none", raw: "" }; },
+			set: function () { throw new Error("Scripts cannot change the request body. Put a {{variable}} in the body and set it with pm.variables.set()."); },
+		});
 	} catch (e) {}
 	function __readOnlyScope(store) {
 		return {
+			has: function (name) { return __hasOwn.call(store, String(name)); },
 			get: function (name) {
 				var key = String(name);
 				return __hasOwn.call(store, key) ? store[key] : undefined;
@@ -265,27 +433,72 @@ const API_SOURCE = `
 		};
 	}
 	var __variables = __input.variables;
+	var __locals = {};
+	(__input.localKeys || []).forEach(function (key) { __locals[key] = true; });
+	function __write(entry) {
+		if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(entry.key)) throw new Error("Variable names start with a letter or underscore and contain letters, digits, or underscores.");
+		if (__variableWrites.length >= __limits.mutations) throw new Error("The script exceeded the variable mutation limit.");
+		__variableWrites.push(entry);
+	}
+	// Precedence, highest to lowest: pm.variables, environment, collection, run input, globals.
+	var __stores = [__input.environment || {}, __input.collection || {}, __input.initial || {}, __input.globals || {}];
+	function __refresh(key) {
+		if (__hasOwn.call(__locals, key)) return;
+		for (var index = 0; index < __stores.length; index++) {
+			if (__hasOwn.call(__stores[index], key)) { __variables[key] = __stores[index][key]; return; }
+		}
+		delete __variables[key];
+	}
+	function __writableScope(store, name, unavailable) {
+		var scope = __readOnlyScope(store);
+		scope.set = function (key, value) {
+			if (unavailable) throw new Error(unavailable);
+			var entry = { op: "set", scope: name, key: String(key), value: __stringifyValue(value) };
+			__write(entry);
+			store[entry.key] = entry.value;
+			__refresh(entry.key);
+		};
+		scope.unset = function (key) {
+			if (unavailable) throw new Error(unavailable);
+			var entry = { op: "unset", scope: name, key: String(key), value: "" };
+			__write(entry);
+			delete store[entry.key];
+			__refresh(entry.key);
+		};
+		return scope;
+	}
 	var pmVariables = {
+		has: function (name) { return __hasOwn.call(__variables, String(name)); },
 		get: function (name) {
 			var key = String(name);
 			return __hasOwn.call(__variables, key) ? __variables[key] : undefined;
 		},
 		set: function (name, value) {
-			var key = String(name);
-			if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error("Variable names start with a letter or underscore and contain letters, digits, or underscores.");
-			if (__variableWrites.length >= __limits.mutations) throw new Error("The script exceeded the variable mutation limit.");
-			var text = __stringifyValue(value);
-			__variableWrites.push({ op: "set", key: key, value: text });
-			__variables[key] = text;
+			var entry = { op: "set", scope: "local", key: String(name), value: __stringifyValue(value) };
+			__write(entry);
+			__locals[entry.key] = true;
+			__variables[entry.key] = entry.value;
 		},
 		unset: function (name) {
-			var key = String(name);
-			if (__variableWrites.length >= __limits.mutations) throw new Error("The script exceeded the variable mutation limit.");
-			__variableWrites.push({ op: "unset", key: key, value: "" });
-			delete __variables[key];
+			var entry = { op: "unset", scope: "local", key: String(name), value: "" };
+			__write(entry);
+			__locals[entry.key] = true;
+			delete __variables[entry.key];
 		},
 		toObject: __readOnlyScope(__variables).toObject,
+		replaceIn: function (template) {
+			return __stringifyValue(template).replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, function (match, name) {
+				return __hasOwn.call(__variables, name) ? __variables[name] : match;
+			});
+		},
 	};
+	var pmEnvironment = __writableScope(__stores[0], "environment", __input.environmentName === null ? "Select an environment first, or use pm.globals.set()." : null);
+	pmEnvironment.name = __input.environmentName;
+	var pmCollection = __writableScope(__stores[1], "collection", __input.hasCollection ? null : "pm.collectionVariables.set() needs a request that is saved in a collection.");
+	var pmGlobals = __writableScope(__stores[3], "globals", null);
+	function __unsupported(name, reason) {
+		return function () { throw new Error(name + " is not available in Tracer. " + reason); };
+	}
 	var pmResponse = null;
 	if (__input.response) {
 		var __responseBody = __input.response.body;
@@ -302,12 +515,16 @@ const API_SOURCE = `
 					}
 					return null;
 				},
+				has: function (name) { return pmResponse.headers.get(name) !== null; },
 				all: function () {
 					return __responseHeaders.map(function (header) {
-						return { name: header.name, value: header.value };
+						return { name: header.name, key: header.name, value: header.value };
 					});
 				},
 			},
+			responseTime: __input.response.responseTime,
+			responseSize: __input.response.responseSize,
+			reason: function () { return __input.response.statusText; },
 			text: function () {
 				return __responseBody === null || __responseBody === undefined ? "" : __responseBody;
 			},
@@ -318,6 +535,7 @@ const API_SOURCE = `
 			truncated: Boolean(__input.response.truncated),
 			binary: Boolean(__input.response.binary),
 		};
+		Object.defineProperty(pmResponse, "to", { get: function () { return __chain(pmResponse).to; } });
 	}
 	var __console = {
 		log: function () { __pushLog("log", arguments); },
@@ -334,14 +552,47 @@ const API_SOURCE = `
 	var pm = {
 		phase: __input.phase,
 		variables: pmVariables,
-		environment: __readOnlyScope(__input.environment),
-		collection: __readOnlyScope(__input.collection),
+		info: __input.info,
+		environment: pmEnvironment,
+		collection: pmCollection,
+		collectionVariables: pmCollection,
+		globals: pmGlobals,
+		iterationData: __readOnlyScope(__input.iterationData || {}),
+		sendRequest: __unsupported("pm.sendRequest", "Scripts cannot open network connections. Use a separate request in the collection runner."),
+		execution: { setNextRequest: __unsupported("pm.execution.setNextRequest", "The collection runner always uses the saved order.") },
 		request: pmRequest,
 		response: pmResponse,
 		console: __console,
-		expect: function (value) { return __matchers(value); },
+		expect: __expect,
 		test: __registerTest,
 	};
+	var postman = { setNextRequest: pm.execution.setNextRequest, setEnvironmentVariable: pmEnvironment.set, getEnvironmentVariable: pmEnvironment.get, clearEnvironmentVariable: pmEnvironment.unset, setGlobalVariable: pmGlobals.set, getGlobalVariable: pmGlobals.get, clearGlobalVariable: pmGlobals.unset };
+	var __alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	function btoa(value) {
+		var text = String(value);
+		var output = "";
+		for (var index = 0; index < text.length; index += 3) {
+			var a = text.charCodeAt(index);
+			var b = text.charCodeAt(index + 1);
+			var c = text.charCodeAt(index + 2);
+			if (a > 255 || b > 255 || c > 255) throw new Error("btoa() accepts only characters from 0 to 255.");
+			output += __alphabet[a >> 2] + __alphabet[((a & 3) << 4) | (b >> 4)] + (b !== b ? "=" : __alphabet[((b & 15) << 2) | (c >> 6)]) + (c !== c ? "=" : __alphabet[c & 63]);
+		}
+		return output;
+	}
+	function atob(value) {
+		var text = String(value).replace(/[\s=]/g, "");
+		if (/[^A-Za-z0-9+/]/.test(text) || text.length % 4 === 1) throw new Error("atob() needs valid Base64 text.");
+		var output = "";
+		var bits = 0;
+		var buffer = 0;
+		for (var index = 0; index < text.length; index++) {
+			buffer = ((buffer << 6) | __alphabet.indexOf(text[index])) & 0xffffff;
+			bits += 6;
+			if (bits >= 8) { bits -= 8; output += String.fromCharCode((buffer >> bits) & 255); }
+		}
+		return output;
+	}
 `;
 
 function buildSource(source, input) {
@@ -397,7 +648,8 @@ export function normalizeSandboxOutput(value) {
 		for (const entry of value.variables.slice(0, LIMITS.scriptMutations)) {
 			if (!entry || typeof entry !== "object") continue;
 			const op = entry.op === "unset" ? "unset" : "set";
-			output.variables.push({ op, key: trimText(entry.key, 128), value: trimText(entry.value, LIMITS.variableValueBytes) });
+			const scope = ["environment", "globals", "collection"].includes(entry.scope) ? { scope: entry.scope } : {};
+			output.variables.push({ op, key: trimText(entry.key, 128), value: trimText(entry.value, LIMITS.variableValueBytes), ...scope });
 		}
 	}
 	if (Array.isArray(value.headers)) {
@@ -410,12 +662,41 @@ export function normalizeSandboxOutput(value) {
 	return output;
 }
 
+// True for an error of this process, for example a timeout. It runs no code of the
+// thrown value: `instanceof` would, when a proxy is in the prototype chain.
+function isHostError(value) {
+	for (let step = value; step !== null && typeof step === "object"; step = Object.getPrototypeOf(step)) {
+		if (types.isProxy(step)) return false;
+		if (step === Error.prototype) return true;
+	}
+	return false;
+}
+
+const DESCRIBE_TIMEOUT_MS = 50;
+const DESCRIBE_THROWN = `(function () {
+	var error = thrown;
+	return JSON.stringify([String(error && error.name), String(error && error.message !== undefined ? error.message : error)]);
+})()`;
+
+// A script can throw an object whose properties run code or throw again. It is read in
+// a new VM context, under a short time limit, and only text comes back.
+function describeThrown(error) {
+	if (isHostError(error)) return { name: error.name, code: error.code, message: String(error.message) };
+	try {
+		const context = vm.createContext(Object.assign(Object.create(null), { thrown: error }), { codeGeneration: { strings: false, wasm: false } });
+		const [name, message] = JSON.parse(vm.runInContext(DESCRIBE_THROWN, context, { timeout: DESCRIBE_TIMEOUT_MS }));
+		return { name, message };
+	} catch {
+		return { message: "The script threw a value that cannot be shown." };
+	}
+}
+
 export function classifySandboxError(error) {
-	const message = error?.message !== undefined ? String(error.message) : String(error ?? "Sandbox failure.");
-	if (error?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" || /timed out/i.test(message)) {
+	const { name, code, message } = describeThrown(error);
+	if (code === "ERR_SCRIPT_EXECUTION_TIMEOUT" || /timed out/i.test(message)) {
 		return { code: "SCRIPT_TIMEOUT", message: `The script exceeded its ${SANDBOX_LIMITS.timeoutMs} ms execution budget.` };
 	}
-	if (error?.name === "SyntaxError" || error instanceof SyntaxError) {
+	if (name === "SyntaxError") {
 		return { code: "SCRIPT_SYNTAX_ERROR", message: `The script could not be compiled: ${message}` };
 	}
 	return { code: "SCRIPT_ERROR", message };

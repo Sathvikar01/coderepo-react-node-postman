@@ -9,7 +9,7 @@
 
 import { readFileSync } from "node:fs";
 
-const CDP = process.env.TRACER_CDP_URL || "http://127.0.0.1:9222";
+const CDP = process.env.CDP_URL ?? process.env.TRACER_CDP_URL ?? "http://127.0.0.1:9222";
 const APP = process.env.TRACER_APP_URL || "http://127.0.0.1:3000";
 const API = process.env.TRACER_API_URL || "http://127.0.0.1:8000";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -159,18 +159,18 @@ await call("Runtime.enable");
 await call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await call("Page.navigate", { url: APP });
 
-await waitFor('document.querySelector("#workspace-email") !== null || document.querySelector(".app-shell") !== null', "app shell");
-if (await evaluate('document.querySelector(".app-shell") !== null')) {
+await waitFor('document.querySelector("#workspace-email") !== null || document.querySelector("[data-testid=app-shell]") !== null', "app shell");
+if (await evaluate('document.querySelector("[data-testid=app-shell]") !== null')) {
 	await evaluate("localStorage.clear(); sessionStorage.clear(); true");
 	await call("Page.navigate", { url: APP });
 	await waitFor('document.querySelector("#workspace-email") !== null', "login screen");
 }
 await setInput("#workspace-email", "alex.morgan@example.test");
 await setInput("#workspace-password", "password123");
-await evaluate('document.querySelector(".workspace-login-card form").requestSubmit(); true');
+await evaluate('document.querySelector("[data-testid=sign-in] form").requestSubmit(); true');
 await waitFor('[...document.querySelectorAll("button")].some((node) => node.getAttribute("aria-label")?.startsWith("Continue as"))', "profile picker");
 await click('[aria-label^="Continue as"]', "profile");
-await waitFor('document.querySelector(".app-shell") !== null', "workspace");
+await waitFor('document.querySelector("[data-testid=app-shell]") !== null', "workspace");
 pass("login -> profile -> workspace");
 
 const pageToken = await evaluate("localStorage.getItem('request-desk-profile-token') || localStorage.getItem('request-desk-session-token')");
@@ -190,18 +190,19 @@ const before = await api("/reviews");
 if (before.status !== 200) throw new Error("Could not read reviews before flow: " + before.status);
 const beforeCount = (before.body?.data ?? []).length;
 
-await click('[aria-label="View Verification Proof"]', "Verification Proof command");
-await waitFor('document.querySelector(".verification-proof-dialog") !== null', "Verification Proof dialog");
-await clickText('.verification-proof-dialog [role="tab"]', "Import & Verify", "Import & Verify tab");
-await setInput('textarea[aria-label="Verification proof artifact JSON"]', artifactText);
-await clickText(".verification-proof-dialog .recorder-actions button", "Verify", "Verify proof");
+await click('[aria-label="Help and product information"]', "Help menu");
+await retry(() => evaluate("(() => { const node = [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((item) => item.textContent.trim().includes('Verification proof')); if (!node) return false; node.click(); return true; })()"), "Verification proof menu item");
+await waitFor('document.querySelector("[data-testid=verification-proof]") !== null', "Verification Proof dialog");
+await clickText('[data-testid=verification-proof] [role="tab"]', "Import", "Import tab");
+await setInput('[data-testid=verification-proof] [role=tabpanel] textarea', artifactText);
+await clickText("[data-testid=verification-proof] [role=tabpanel] button", "Verify artifact", "Verify proof");
 await retry(async () => {
 	const state = await evaluate(`
 		(() => ({
-			selected: [...document.querySelectorAll(".verification-proof-dialog [role=tab]")]
+			selected: [...document.querySelectorAll("[data-testid=verification-proof] [role=tab]")]
 				.find((node) => node.getAttribute("aria-selected") === "true")?.textContent.trim() || "",
-			error: document.querySelector(".verification-proof-dialog .dialog-error")?.textContent.trim() || "",
-			notice: document.querySelector(".verification-proof-dialog .proof-notice")?.textContent.trim() || "",
+			error: document.querySelector("[data-testid=verification-proof] [data-testid=surface-error]")?.textContent.trim() || "",
+			notice: document.querySelector("[data-testid=verification-proof] [data-testid=proof-notice]")?.textContent.trim() || "",
 		}))()
 	`);
 	if (state.error) throw new Error("Verification Proof UI rejected the backend-accepted artifact: " + state.error);
@@ -209,15 +210,17 @@ await retry(async () => {
 }, "Proof tab after import");
 pass("backend-built proof imported and validated");
 
-await waitFor('[...document.querySelectorAll(".verification-proof-dialog button")].some((node) => node.textContent.includes("Promote proof"))', "Promote proof action");
-await clickText(".verification-proof-dialog button", "Promote proof", "Promote proof");
-await waitFor('document.querySelector(".verification-proof-dialog") === null', "proof dialog closes");
-await waitFor('document.querySelector(".promote-form") !== null', "prefilled review form");
+await waitFor('[...document.querySelectorAll("[data-testid=verification-proof] button[aria-haspopup=menu]")].some((node) => node.textContent.includes("Promote to review"))', "Promote to review menu");
+await clickText("[data-testid=verification-proof] button[aria-haspopup=menu]", "Promote to review", "Promote to review menu");
+await waitFor('[...document.querySelectorAll("[role=menu] [role=menuitem]")].some((node) => node.textContent.includes("Promote proof"))', "Promote proof action");
+await clickText("[role=menu] [role=menuitem]", "Promote proof", "Promote proof");
+await waitFor('document.querySelector("[data-testid=verification-proof]") === null', "proof dialog closes");
+await waitFor('document.querySelector("[data-testid=review-promote-form]") !== null', "prefilled review form");
 pass("Promote proof opens Reviews directly");
 
 const formState = await evaluate(`
 	(() => {
-		const form = document.querySelector(".promote-form");
+		const form = document.querySelector("[data-testid=review-promote-form]");
 		const selects = [...form.querySelectorAll("select")];
 		const finding = selects[0];
 		return {
@@ -225,7 +228,7 @@ const formState = await evaluate(`
 			summary: form.querySelector('textarea[maxlength="1000"]')?.value || "",
 			finding: finding?.value || "",
 			findingDisabled: Boolean(finding?.disabled),
-			attached: form.querySelector(".review-attached-proof")?.textContent.replace(/\\s+/g, " ").trim() || "",
+			attached: form.querySelector("[data-testid=review-attached-proof]")?.textContent.replace(/\\s+/g, " ").trim() || "",
 			artifactTextarea: Boolean(
 				[...form.querySelectorAll("textarea")].find((node) =>
 					node.getAttribute("placeholder")?.includes("Paste the exported Tracer Verification Proof JSON"),
@@ -244,8 +247,8 @@ if (!formState.attached.includes("Verification Proof attached") || !formState.at
 if (formState.artifactTextarea) throw new Error("Direct promotion still exposes the proof copy/paste textarea");
 pass("exact proof is attached internally; no artifact copy/paste field is shown");
 
-await clickText(".promote-form button", "Cancel", "Cancel direct promotion");
-await waitFor('document.querySelector(".promote-form") === null', "promotion form closes");
+await clickText("[data-testid=review-promote-form] button", "Cancel", "Cancel direct promotion");
+await waitFor('document.querySelector("[data-testid=review-promote-form]") === null', "promotion form closes");
 const after = await api("/reviews");
 if (after.status !== 200) throw new Error("Could not read reviews after cancel: " + after.status);
 const afterCount = (after.body?.data ?? []).length;

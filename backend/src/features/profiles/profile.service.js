@@ -116,11 +116,20 @@ export const preferenceService = {
 				);
 			}
 		}
+		// One list holds the order of every workspace. A client sends only its own
+		// workspace, so the order of the others is kept.
+		let otherWorkspaces = [];
+		if (scoped && input.collectionOrder !== undefined) {
+			const saved = ((await preferenceRepository.findByProfile(ownerProfileId))?.collectionOrder || []).map(String);
+			const here = new Set((await collectionRepository.findIdsInWorkspace(saved, workspaceId)).map((item) => String(item._id)));
+			const sent = new Set(input.collectionOrder.map(String));
+			otherWorkspaces = saved.filter((id) => !here.has(id) && !sent.has(id)).slice(0, 400);
+		}
 		const update = {
 			...(input.activeEnvironmentId !== undefined ? { activeEnvironmentId: input.activeEnvironmentId } : {}),
 			...(input.activeWorkspaceId !== undefined ? { activeWorkspaceId: input.activeWorkspaceId } : {}),
 			...(input.lastSavedRequest !== undefined ? { lastSavedRequest: input.lastSavedRequest } : {}),
-			...(input.collectionOrder !== undefined ? { collectionOrder: input.collectionOrder } : {}),
+			...(input.collectionOrder !== undefined ? { collectionOrder: [...input.collectionOrder, ...otherWorkspaces] } : {}),
 			...(input.theme !== undefined ? { theme: input.theme } : {}),
 			...(input.sidebarCollapsed !== undefined ? { sidebarCollapsed: input.sidebarCollapsed } : {}),
 			...(input.responseView !== undefined ? { responseView: input.responseView } : {}),

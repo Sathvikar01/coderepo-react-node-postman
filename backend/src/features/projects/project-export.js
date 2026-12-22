@@ -16,6 +16,7 @@
 // and are never exported.
 
 import { AppError } from "../../shared/errors/app-error.js";
+import { credentialFields } from "../../shared/utils/request-model.js";
 import { CREDENTIAL_REFERENCE, collectionAggregateSchema } from "../../shared/utils/schemas.js";
 import { SENSITIVE_MATCH_HEADERS } from "../mocks/mock-matcher.js";
 import {
@@ -25,12 +26,6 @@ import {
 	tracerProjectSchema,
 } from "./project-schema.js";
 import { projectInvalid } from "./project-serialize.js";
-
-const CREDENTIAL_TEMPLATE_FIELDS = {
-	bearer: ["tokenTemplate"],
-	basic: ["usernameTemplate", "passwordTemplate"],
-	apiKey: ["valueTemplate"],
-};
 
 const AGGREGATE_FIELDS = ["name", "description", "variables", "auth", "folders", "requests"];
 
@@ -54,9 +49,7 @@ function assertVariablesSecretSafe(variables, where) {
 }
 
 function assertAuthSecretSafe(auth, where) {
-	const fields = CREDENTIAL_TEMPLATE_FIELDS[auth?.mode];
-	if (!fields) return;
-	for (const field of fields) {
+	for (const field of credentialFields(auth)) {
 		if (!CREDENTIAL_REFERENCE.test(auth[field] ?? ""))
 			throw new AppError(
 				422,

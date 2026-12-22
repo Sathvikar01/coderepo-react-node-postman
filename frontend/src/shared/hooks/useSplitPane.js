@@ -3,21 +3,30 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const STORAGE_KEY = "tracer-split-ratio";
 const MIN = 0.22;
 const MAX = 0.78;
-const DEFAULT_RATIO = 0.45;
 
+/** The ratio that the user chose, or null while the layout follows the content. */
 function readStoredRatio() {
 	const stored = Number(localStorage.getItem(STORAGE_KEY));
-	return Number.isFinite(stored) && stored >= MIN && stored <= MAX ? stored : DEFAULT_RATIO;
+	return stored >= MIN && stored <= MAX ? stored : null;
 }
 
-export function useSplitPane(containerRef) {
-	const [ratio, setRatio] = useState(readStoredRatio);
+/** `autoRatio` is used until the user drags the handle; Enter goes back to it. */
+export function useSplitPane(containerRef, autoRatio) {
+	const [chosen, setRatio] = useState(readStoredRatio);
+	const ratio = chosen ?? autoRatio;
 	const ratioRef = useRef(ratio);
+	useEffect(() => {
+		ratioRef.current = ratio;
+	}, [ratio]);
 	const dragging = useRef(false);
+	const moved = useRef(false);
+	const [drag, setDrag] = useState(false);
 
 	const onPointerDown = useCallback((event) => {
 		event.preventDefault();
 		dragging.current = true;
+		moved.current = false;
+		setDrag(true);
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 	}, []);
 
@@ -27,13 +36,15 @@ export function useSplitPane(containerRef) {
 			const bounds = containerRef.current.getBoundingClientRect();
 			if (bounds.height < 80) return;
 			const next = Math.min(MAX, Math.max(MIN, (event.clientY - bounds.top) / bounds.height));
+			moved.current = true;
 			ratioRef.current = next;
 			setRatio(next);
 		};
 		const onUp = () => {
 			if (!dragging.current) return;
 			dragging.current = false;
-			localStorage.setItem(STORAGE_KEY, String(ratioRef.current));
+			setDrag(false);
+			if (moved.current) localStorage.setItem(STORAGE_KEY, String(ratioRef.current));
 		};
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
@@ -50,7 +61,12 @@ export function useSplitPane(containerRef) {
 		let next = null;
 		if (event.key === "ArrowUp") next = Math.max(MIN, ratioRef.current - step);
 		else if (event.key === "ArrowDown") next = Math.min(MAX, ratioRef.current + step);
-		else if (event.key === "Enter") next = DEFAULT_RATIO;
+		else if (event.key === "Enter") {
+			event.preventDefault();
+			localStorage.removeItem(STORAGE_KEY);
+			setRatio(null);
+			return;
+		}
 		if (next === null) return;
 		event.preventDefault();
 		ratioRef.current = next;
@@ -58,5 +74,5 @@ export function useSplitPane(containerRef) {
 		localStorage.setItem(STORAGE_KEY, String(next));
 	}, []);
 
-	return { ratio, onPointerDown, onKeyDown };
+	return { dragging: drag, ratio, onPointerDown, onKeyDown };
 }

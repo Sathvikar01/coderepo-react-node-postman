@@ -193,6 +193,16 @@ describe("local runtime execution gate", () => {
 		expect(harness.calls.transport[0].target).toMatchObject({ ip: "192.168.1.20", local: true });
 	});
 
+	test("the seeded demo target does not claim Local Runtime access", async () => {
+		const harness = makeHarness();
+		const result = await harness.service.send(
+			nextProfile(),
+			sendInput({ request: draft({ urlTemplate: "http://127.0.0.1:8000/demo/v1/examples/text" }) }),
+		);
+		expect(result.outcome).toBe("response");
+		expect(result.warnings.some((warning) => warning.code === "LOCAL_RUNTIME")).toBe(false);
+	});
+
 	test("an unapproved private target stays blocked while Local Runtime is on", async () => {
 		const harness = makeHarness();
 		const profileId = nextProfile();

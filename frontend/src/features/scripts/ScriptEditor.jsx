@@ -1,51 +1,84 @@
+import { Button, TextArea } from "../../shared/ui/index.js";
+
+const VARIABLE_API = [
+	"pm.variables.get(name) / set(name, value) / replaceIn(text)  // this send only",
+	"pm.environment, pm.collectionVariables, pm.globals: get / set / unset / has",
+	"pm.iterationData.get(name)  // a row of the data file in the runner",
+];
+
 const GUIDES = {
 	preRequest: {
 		label: "Pre-request script",
-		hint: "Runs before the draft is compiled. Only request headers and variables can be changed here; the request still passes the normal compiler, target policy, DNS, and transport.",
+		hint: "Runs before each send. Use it to set variables or headers.",
 		api: [
-			"pm.variables.get(name) / set(name, value) / unset(name)",
-			"pm.environment.get(name) and pm.collection.get(name) are read-only",
-			"pm.request.headers.add({ name, value }), .upsert(...), .remove(name), .get(name), .all()",
-			"pm.console.log(value, ...) captures bounded console output",
+			...VARIABLE_API,
+			"pm.request.headers.add({ key, value }) / upsert / remove(name) / get(name)",
+			"pm.info.requestName, pm.info.iteration",
+			"console.log(value, ...)",
 		],
-		snippet: 'pm.variables.set("host", "api.example.test");\npm.request.headers.add("X-Trace", "1");',
+		placeholder: 'pm.variables.set("host", "api.example.test");',
+		snippets: [
+			{ label: "Set a variable", code: 'pm.variables.set("name", "value");' },
+			{ label: "Add a header", code: 'pm.request.headers.upsert({ key: "X-Trace", value: "1" });' },
+			{ label: "Set a timestamp", code: 'pm.variables.set("timestamp", String(Date.now()));' },
+		],
 	},
 	test: {
-		label: "Tests",
-		hint: "Runs after a response arrives. The script can read the response but cannot change the sent request or the stored HTTP result.",
+		label: "Post-response script",
+		hint: "Runs after the response arrives. Use it to check the response or to keep a value for the next request.",
 		api: [
-			'pm.test("name", function () { ... }) records a pass or fail',
-			"pm.expect(value).toBe / toEqual / toBeTruthy / toContain / toMatch / toHaveProperty ...",
-			"pm.response.code, pm.response.headers.get(name), pm.response.json(), pm.response.text()",
-			"pm.console.log(value, ...) captures bounded console output",
+			'pm.test("name", () => { ... })',
+			"pm.expect(value).to.equal / eql / include / be.a / be.above / have.property / have.lengthOf / match",
+			"pm.response.to.have.status(200) / header(name) / jsonBody(path, value)",
+			"pm.response.code, responseTime, headers.get(name), json(), text()",
+			...VARIABLE_API,
+			"console.log(value, ...)",
 		],
-		snippet: 'pm.test("status is 200", function () {\n\tpm.expect(pm.response.code).toBe(200);\n});',
+		placeholder: 'pm.test("Status is 200", () => {\n\tpm.response.to.have.status(200);\n});',
+		snippets: [
+			{ label: "Status is 200", code: 'pm.test("Status is 200", () => {\n\tpm.response.to.have.status(200);\n});' },
+			{ label: "Body has a field", code: 'pm.test("Body has an id", () => {\n\tpm.expect(pm.response.json()).to.have.property("id");\n});' },
+			{ label: "Fast response", code: 'pm.test("Response in less than 500 ms", () => {\n\tpm.expect(pm.response.responseTime).to.be.below(500);\n});' },
+			{ label: "Save a value", code: 'pm.environment.set("order_id", pm.response.json().id);' },
+		],
 	},
 };
 
 export function ScriptEditor({ kind, value, onChange }) {
-	const guide = GUIDES[kind];
+	const guide = GUIDES[kind] ?? GUIDES.test;
 	return (
-		<div className="script-editor">
-			<p className="field-hint">{guide.hint}</p>
-			<textarea
+		<div className="script">
+			<p className="script__hint">{guide.hint}</p>
+			<TextArea
 				aria-label={guide.label}
-				className="script-textarea"
-				placeholder={guide.snippet}
-				spellCheck="false"
+				className="script__code"
+				code
+				placeholder={guide.placeholder}
+				rows={12}
+				spellCheck={false}
 				value={value}
 				onChange={(event) => onChange(event.target.value)}
 			/>
-			<details className="script-reference">
-				<summary>Script API</summary>
-				<ul className="script-hints">
+			<div aria-label="Insert a snippet" className="script__snippets" role="group">
+				<span className="script__hint">Insert</span>
+				{guide.snippets.map((snippet) => (
+					<Button key={snippet.label} size="sm" onClick={() => onChange(value.trim() ? `${value.trimEnd()}\n\n${snippet.code}\n` : `${snippet.code}\n`)}>
+						{snippet.label}
+					</Button>
+				))}
+			</div>
+			<details className="script__ref">
+				<summary className="script__ref-summary">Script API</summary>
+				<ul className="script__api">
 					{guide.api.map((item) => (
-						<li key={item}>{item}</li>
+						<li key={item}>
+							<code>{item}</code>
+						</li>
 					))}
 				</ul>
-				<p className="field-hint">
-					Scripts are synchronous and sandboxed: no network, filesystem, process, timers, imports, or prototype access. A script that
-					fails or times out is reported separately from the HTTP result.
+				<p className="script__hint">
+					A value that a script sets in an environment, a collection or the globals stays for this session, and only you see it. Scripts have no
+					access to the network, files or timers, so pm.sendRequest does not work. A failed script does not change the HTTP result.
 				</p>
 			</details>
 		</div>

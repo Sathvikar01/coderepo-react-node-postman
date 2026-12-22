@@ -9,6 +9,7 @@ export class TransportError extends Error {
 	}
 }
 
+const BODY_METHODS = new Set(["POST", "PUT", "PATCH"]);
 const RESERVED = new Set(["host", "connection", "accept-encoding", "content-length"]);
 
 export function serializeRequest({ method, target, headers, body }) {
@@ -22,7 +23,8 @@ export function serializeRequest({ method, target, headers, body }) {
 		if (RESERVED.has(header.name.toLowerCase())) continue;
 		lines.push(`${header.name}: ${header.value}`);
 	}
-	if (body && body.length > 0) lines.push(`Content-Length: ${body.length}`);
+	// Some servers refuse a POST, PUT or PATCH without a length (411), also when it is empty.
+	if ((body && body.length > 0) || BODY_METHODS.has(method)) lines.push(`Content-Length: ${body?.length ?? 0}`);
 	const head = Buffer.from(`${lines.join("\r\n")}\r\n\r\n`, "utf8");
 	return body && body.length > 0 ? Buffer.concat([head, body]) : head;
 }

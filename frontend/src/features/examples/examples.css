@@ -1,0 +1,164 @@
+/* examples: response toolbar, example editor, examples panel */
+
+.exactions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1);
+	min-width: 0;
+}
+
+.exactions--empty {
+	gap: var(--space-2) var(--space-3);
+	margin-top: var(--space-3);
+}
+
+/* Beside the status there is no room for the hint, and the button lines up with its neighbors. */
+.resp__actions .exactions--empty {
+	margin-top: 0;
+}
+
+.resp__actions .exactions__hint {
+	display: none;
+}
+
+.exactions__hint {
+	color: var(--ink-soft);
+	font-size: var(--text-sm);
+}
+
+/* Example dialog */
+.exdialog {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.exdialog__stack {
+	display: grid;
+	gap: var(--space-6);
+}
+
+.exdialog__section {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.exdialog__hint {
+	max-width: 70ch;
+	color: var(--ink-soft);
+	font-size: var(--text-sm);
+}
+
+.exdialog__grid {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.exdialog__grid--route {
+	grid-template-columns: minmax(110px, 140px) minmax(0, 1fr);
+}
+
+.exdialog__grid--status {
+	grid-template-columns: minmax(90px, 110px) minmax(0, 1fr) minmax(0, 1.4fr);
+}
+
+.exdialog__grid--body {
+	grid-template-columns: minmax(140px, 200px) minmax(0, 1fr);
+}
+
+@media (max-width: 480px) {
+	.exdialog__grid--route,
+	.exdialog__grid--status,
+	.exdialog__grid--body {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+.exdialog__fieldset {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.exdialog__legend {
+	padding: 0;
+	color: var(--ink);
+	font-size: var(--text-sm);
+	font-weight: var(--weight-medium);
+}
+
+.exdialog__checks {
+	display: grid;
+	gap: var(--space-1);
+}
+
+.exdialog__mono {
+	font-family: var(--font-code);
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+
+.exdialog__faint {
+	color: var(--ink-soft);
+}
+
+/* Examples panel */
+.examples__group + .examples__group {
+	margin-top: var(--space-3);
+}
+
+.examples__path {
+	padding: var(--space-1) var(--space-2);
+	overflow: hidden;
+	color: var(--ink-soft);
+	font-family: var(--font-code);
+	font-size: var(--text-xs);
+	font-weight: var(--weight-regular);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.examples__list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.examples__method {
+	flex-shrink: 0;
+	min-width: 4ch;
+	font-size: var(--text-xs);
+}
+
+/* Name over a muted "N rules · source" line; both truncate in a narrow panel. */
+.examples__text {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+	padding: var(--space-1) 0;
+}
+
+.examples__info {
+	overflow: hidden;
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.examples__meta .status-code {
+	font-size: var(--text-xs);
+}
+
+.examples__empty {
+	padding: var(--space-3) var(--space-2);
+	color: var(--ink-soft);
+	font-size: var(--text-sm);
+}

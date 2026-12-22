@@ -134,7 +134,7 @@ async function errorOf(promise) {
 describe("MinimizationJobV1 service", () => {
 	test("runs safe probes through hidden normal executions and persists a sanitized result", async () => {
 		const { service, executeCalls } = harness();
-		const started = await service.start(PROFILE, { sourceExecutionId: SOURCE, predicate: { type: "status", equals: 500 } });
+		const started = await service.start(PROFILE, { sourceExecutionId: SOURCE, predicate: { type: "status", equals: 500 } }, { workspaceId: "workspace-1" });
 		const completed = await service.wait(PROFILE, started.jobId);
 
 		expect(completed).toMatchObject({ schemaVersion: 1, kind: "tracer.minimization-job", status: "completed" });
@@ -142,6 +142,8 @@ describe("MinimizationJobV1 service", () => {
 		expect(completed.result.request.query.map((item) => item.key)).toEqual(["required"]);
 		expect(executeCalls.length).toBeLessThanOrEqual(12);
 		expect(executeCalls.every((call) => call.options.rateLimit === false && call.options.visible === false)).toBe(true);
+		// Globals, files and shared environments come from the workspace.
+		expect(executeCalls.every((call) => call.options.workspaceId === "workspace-1")).toBe(true);
 		expect(executeCalls.every((call) => call.input.context.replayHistoryId === SOURCE)).toBe(true);
 		expect((await errorOf(service.status(OTHER_PROFILE, started.jobId))).code).toBe("MINIMIZATION_NOT_FOUND");
 	});

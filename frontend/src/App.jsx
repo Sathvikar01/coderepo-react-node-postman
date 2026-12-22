@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { WorkspaceLogin } from "./features/auth/WorkspaceLogin.jsx";
 import { authApi } from "./features/auth/auth.api.js";
 import { CollectionsSidebar } from "./features/collections/CollectionsSidebar.jsx";
 import { collectionApi } from "./features/collections/collection.api.js";
+import { createMoveQueue } from "./features/collections/move-queue.js";
+import { orderCollections } from "./features/collections/tree-drag.js";
+import { useTreeState } from "./features/collections/tree-state.js";
 import { CollectionRunnerDialog } from "./features/collection-runner/CollectionRunnerDialog.jsx";
 import { CookiePanel } from "./features/cookies/CookiePanel.jsx";
 import {
@@ -12,9 +16,6 @@ import {
 	duplicateFolder,
 	duplicateRequest,
 	hasRequest,
-	moveFolder,
-	moveRequest,
-	moveRequestToFolder,
 	removeRequest,
 	renameFolder,
 	updateRequest,
@@ -22,6 +23,9 @@ import {
 import { DocsView } from "./features/docs/DocsView.jsx";
 import { EnvironmentsDrawer } from "./features/environments/EnvironmentsDrawer.jsx";
 import { environmentApi } from "./features/environments/environment.api.js";
+import { useVariableScope } from "./features/variables/useVariableScope.js";
+import { variablesApi } from "./features/variables/variables.api.js";
+import { VariableProvider } from "./features/variables/VariableInput.jsx";
 import { executionApi } from "./features/executions/execution.api.js";
 import { FlightRecorderDialog } from "./features/execution-intelligence/FlightRecorderDialog.jsx";
 import { InvestigationDialog } from "./features/execution-intelligence/InvestigationDialog.jsx";
@@ -40,8 +44,12 @@ import { runMockSend } from "./features/mocks/mock-run.js";
 import { resolveRedirectUrl } from "./features/executions/redirect.js";
 import { ResponseViewer } from "./features/executions/ResponseViewer.jsx";
 import { HistoryPanel } from "./features/history/HistoryPanel.jsx";
+import { StartList } from "./features/history/StartList.jsx";
 import { historyApi } from "./features/history/history.api.js";
 import { materializeReplayRequest, replayContext } from "./features/history/history-replay.js";
+import { postmanFileName, toPostmanCollection } from "./features/export/postman-export.js";
+import { downloadFile } from "./shared/utils/download.js";
+import { applyImport, countImport, mergeGlobals } from "./features/import/import-apply.js";
 import { buildImportedTab } from "./features/import/import-draft.js";
 import { LocalRuntimeDialog } from "./features/local-runtime/LocalRuntimeDialog.jsx";
 import { localRuntimeApi } from "./features/local-runtime/local-runtime.api.js";
@@ -51,7 +59,35 @@ import { profileApi } from "./features/profiles/profile.api.js";
 import { ProductDialog } from "./features/product/ProductDialog.jsx";
 import { DEFAULT_PRODUCT_SURFACE } from "./features/product/product-content.js";
 import { RequestBuilder } from "./features/requests/RequestBuilder.jsx";
-import { MaterialIcon } from "./shared/components/MaterialIcon.jsx";
+import {
+	AlertTriangle,
+	Bookmark,
+	CheckCircle2,
+	CircleHelp,
+	ClipboardCheck,
+	FileInput,
+	Code2,
+	Cookie,
+	Eye,
+	FileCheck2,
+	FolderTree,
+	History,
+	Info,
+	Layers,
+	Moon,
+	Plus,
+	Server,
+	ShieldCheck,
+	SlidersHorizontal,
+	Sun,
+	Users,
+	X,
+	XCircle,
+} from "lucide-react";
+import { Button, IconButton, Kbd, MethodTag, Notice, Spinner, statusTone } from "./shared/ui/index.js";
+import { useMediaQuery } from "./shared/hooks/useMediaQuery.js";
+import { MOD_KEY } from "./shared/utils/platform.js";
+import { CommandPalette } from "./features/workspace/CommandPalette.jsx";
 import { dialogStackSize } from "./shared/components/dialog-stack.js";
 import {
 	clearProfileSession,
@@ -68,6 +104,8 @@ import {
 } from "./shared/api/client.js";
 import { OUTCOME_LABELS } from "./shared/utils/format.js";
 import { applyTheme, readTheme } from "./shared/utils/theme.js";
+import { crossFade, revealTheme, themeOrigin } from "./shared/motion/motion.js";
+import { useSlidingIndicator } from "./shared/motion/useSlidingIndicator.js";
 import {
 	createDraftTab,
 	createInitialState,
@@ -84,7 +122,7 @@ import {
 } from "./features/workspace/workspace-workflow.js";
 import { WorkspaceDialogs } from "./features/workspace/WorkspaceDialogs.jsx";
 import { RemoteChangeBanner } from "./features/versions/RemoteChangeBanner.jsx";
-import { classifyResourceEvent, isOwnSessionEvent, RESOURCE_EVENT } from "./features/versions/event-reconciliation.js";
+import { classifyResourceEvent, remoteUpdateText, RESOURCE_EVENT } from "./features/versions/event-reconciliation.js";
 import { useWorkspaceEvents } from "./features/versions/useWorkspaceEvents.js";
 import { VersionsDialog } from "./features/versions/VersionsDialog.jsx";
 import { WorkspaceHeader } from "./features/workspace/WorkspaceHeader.jsx";
@@ -92,22 +130,48 @@ import { WorkspaceDialog } from "./features/workspaces/WorkspaceDialog.jsx";
 import { WorkspaceSwitcher } from "./features/workspaces/WorkspaceSwitcher.jsx";
 import { workspaceApi } from "./features/workspaces/workspace.api.js";
 import { resolveCapabilities } from "./features/workspaces/workspace-permissions.js";
-import { TracerSymbol } from "./shared/components/TracerBrand.jsx";
+import { TracerMark } from "./shared/components/TracerBrand.jsx";
 import { useRovingTabs } from "./shared/hooks/useRovingTabs.js";
+import { usePanelWidth } from "./shared/hooks/usePanelWidth.js";
+import { passWheel } from "./shared/utils/pass-wheel.js";
 import { useSplitPane } from "./shared/hooks/useSplitPane.js";
+
+const RAIL_PANELS = [
+	{ id: "collections", label: "Collections", icon: FolderTree },
+	{ id: "history", label: "History", icon: History },
+	{ id: "examples", label: "Examples", icon: Bookmark },
+	{ id: "cookies", label: "Cookies", icon: Cookie },
+	{ id: "reviews", label: "Reviews", icon: ClipboardCheck },
+];
+
+const RAIL_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
+
+/** Roving focus between rail buttons. Moves focus only; Enter or click opens the panel. */
+function moveRailFocus(event) {
+	if (!RAIL_KEYS.has(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+	const items = [...event.currentTarget.querySelectorAll("button.rail__item")];
+	const index = items.indexOf(event.target.closest?.("button.rail__item"));
+	if (index === -1 || items.length === 0) return;
+	const last = items.length - 1;
+	const next = { ArrowUp: index === 0 ? last : index - 1, ArrowDown: index === last ? 0 : index + 1, Home: 0, End: last }[event.key];
+	event.preventDefault();
+	items[next].focus();
+}
+
+// App toasts use success | warning | error | info; the UI tones are ok | warn | fail | info.
+const TOAST_TONES = {
+	success: { name: "ok", icon: CheckCircle2 },
+	warning: { name: "warn", icon: AlertTriangle },
+	error: { name: "fail", icon: XCircle },
+	info: { name: "info", icon: Info },
+};
 
 function BootScreen() {
 	return (
-		<main aria-label="Opening Tracer" className="app-boot" role="status">
-			<div className="app-boot-brand">
-				<span className="brand-mark">
-					<TracerSymbol size={26} />
-				</span>
-				<strong>Tracer</strong>
-			</div>
-			<div aria-hidden="true" className="app-boot-progress">
-				<span />
-			</div>
+		<main aria-label="Opening Tracer" className="boot" role="status">
+			<span className="boot__mark">
+				<TracerMark size={40} title="Opening Tracer" />
+			</span>
 		</main>
 	);
 }
@@ -115,6 +179,7 @@ function BootScreen() {
 export default function App() {
 	const [state, dispatch] = useReducer(workspaceReducer, undefined, createInitialState);
 	const [theme, setTheme] = useState(readTheme);
+	const railSlider = useSlidingIndicator('.rail__item[aria-current="true"]', { axis: "y" });
 	const [bootstrapping, setBootstrapping] = useState(true);
 	const [account, setAccount] = useState(null);
 	const [profiles, setProfiles] = useState(null);
@@ -132,6 +197,8 @@ export default function App() {
 	const [dialogError, setDialogError] = useState("");
 	const [toasts, setToasts] = useState([]);
 	const [historyRefresh, setHistoryRefresh] = useState(0);
+	const [variablesVersion, setVariablesVersion] = useState(0);
+	const focusUrlAfterOpen = useRef(false);
 	const [flightRecorder, setFlightRecorder] = useState(null);
 	const [proofOpen, setProofOpen] = useState(false);
 	const [proofSeed, setProofSeed] = useState(null);
@@ -166,9 +233,21 @@ export default function App() {
 	const [remoteNotices, setRemoteNotices] = useState({});
 	const [versionsDialog, setVersionsDialog] = useState(null);
 	const tabs = useRovingTabs();
-	const sidebarTabs = useRovingTabs();
+	const [navCollapsed, setNavCollapsed] = useState(false);
+	const [tree, setTree] = useTreeState(activeWorkspaceId);
+	const [paletteOpen, setPaletteOpen] = useState(false);
+	const isDrawer = useMediaQuery("(max-width: 1100px)");
+	// One entry point for every "show this panel" request, on desktop and in the drawer.
+	const showPanel = (panel) => {
+		setSidebarTab(panel);
+		setSidebarOpen(true);
+		setNavCollapsed(false);
+	};
 	const splitContainer = useRef(null);
-	const split = useSplitPane(splitContainer);
+	// Room for the request while it is made, and for the answer when it is there.
+	const hasResult = Boolean(state.tabs.find((tab) => tab.id === state.activeTabId)?.result);
+	const split = useSplitPane(splitContainer, hasResult ? 0.4 : 0.6);
+	const navigatorPanel = usePanelWidth("tracer:navigator-width", { min: 240, max: 520 });
 	const toastTimers = useRef(new Set());
 	const focusTabAfterClose = useRef(false);
 	const maxTabs = executionPolicy?.maxOpenTabs ?? MAX_TABS;
@@ -189,10 +268,17 @@ export default function App() {
 
 	const toast = useCallback((message, tone = "info") => {
 		const id = crypto.randomUUID();
-		setToasts((current) => [...current, { id, message, tone }]);
+		// The same message again replaces the first one, and a burst never fills the screen.
+		setToasts((current) => [...current.filter((item) => item.message !== message).slice(-3), { id, message, tone }]);
 		const timer = setTimeout(() => {
 			toastTimers.current.delete(timer);
-			setToasts((current) => current.filter((item) => item.id !== id));
+			// Mark the toast as leaving first, so it can slide out before removal.
+			setToasts((current) => current.map((item) => (item.id === id ? { ...item, leaving: true } : item)));
+			const removal = setTimeout(() => {
+				toastTimers.current.delete(removal);
+				setToasts((current) => current.filter((item) => item.id !== id));
+			}, 240);
+			toastTimers.current.add(removal);
 		}, 5200);
 		toastTimers.current.add(timer);
 	}, []);
@@ -348,7 +434,7 @@ export default function App() {
 		try {
 			const result = await authApi.login(email, password);
 			setSessionToken(result.token);
-			setAccount(result.account);
+			crossFade(() => flushSync(() => setAccount(result.account)));
 			setProfiles(await profileApi.list());
 		} catch (error) {
 			setAuthError(error.message);
@@ -363,7 +449,7 @@ export default function App() {
 			const result = await authApi.switchProfile(selected._id);
 			setProfileToken(result.token);
 			setStoredProfileId(result.profile._id);
-			setProfile(result.profile);
+			crossFade(() => flushSync(() => setProfile(result.profile)));
 			await loadWorkspace();
 		} catch (error) {
 			setAuthError(error.message);
@@ -395,7 +481,7 @@ export default function App() {
 		setMockMeta(null);
 	}, []);
 
-	const signOut = async () => {
+	const performSignOut = async () => {
 		try {
 			await authApi.logout();
 		} catch {
@@ -403,9 +489,23 @@ export default function App() {
 		}
 		releaseAllExecutions();
 		clearSession();
-		resetWorkspaceState();
-		setAccount(null);
-		setProfiles(null);
+		crossFade(() =>
+			flushSync(() => {
+				resetWorkspaceState();
+				setAccount(null);
+				setProfiles(null);
+			}),
+		);
+	};
+
+	// Signing out from the workspace discards open tabs, so unsaved drafts and
+	// active sends ask first, the same way a profile switch does.
+	const signOut = () => {
+		if (workspaceHasUnsettledWork(state.tabs)) {
+			openDialog({ kind: "sign-out" });
+			return;
+		}
+		performSignOut();
 	};
 
 	const performProfileSwitch = () => {
@@ -626,10 +726,16 @@ export default function App() {
 				}
 				return;
 			}
+			const dirtyTabs = state.tabs.filter((tab) => tab.collectionId === event.resourceId && tab.dirty);
+			// Before the first load there is nothing to update: the load brings the latest version.
+			if (loadingCollections && collectionsNow.current.length === 0) return;
+			const shown = collectionsNow.current.find((item) => item._id === event.resourceId)?.revision ?? 0;
 			const decision = classifyResourceEvent(event, {
 				clientOrigin: ownClientOrigin,
-				dirty: state.tabs.some((tab) => tab.collectionId === event.resourceId && tab.dirty),
+				dirty: dirtyTabs.length > 0,
+				seen: Math.min(shown, ...dirtyTabs.map((tab) => tab.collectionRevision ?? 0)),
 			});
+			if (decision === RESOURCE_EVENT.IGNORE) return;
 			// This session's own save response is already the source of truth for the
 			// originating tab; treating its echo as a collaborator change falsely marks
 			// the draft stale (event-before-response) or double-applies it.
@@ -645,9 +751,8 @@ export default function App() {
 				return;
 			}
 			dispatch({ type: "collection/remote-updated", collectionId: fresh._id, name: fresh.name, revision: fresh.revision });
-			if (action === "collection.updated" || action === "collection.restored") {
-				toast(`${event.actorName ?? "A collaborator"} updated ${fresh.name} · v${fresh.revision}.`, "info");
-			}
+			const news = remoteUpdateText(event, shown, fresh);
+			if (news) toast(news, "info");
 			return;
 		}
 		if (action.startsWith("environment.")) {
@@ -658,11 +763,11 @@ export default function App() {
 			}
 			// The mutation response already reconciled this session's own write; only
 			// another session's change should reload and announce.
-			if (isOwnSessionEvent(event, ownClientOrigin)) return;
-			await refreshEnvironments();
-			if (action === "environment.updated" || action === "environment.restored") {
-				toast(`${event.actorName ?? "A collaborator"} updated the environment${event.revision ? ` · v${event.revision}` : ""}.`, "info");
-			}
+			const seen = environments.find((item) => item._id === event.resourceId)?.revision;
+			if (classifyResourceEvent(event, { clientOrigin: ownClientOrigin, seen }) !== RESOURCE_EVENT.APPLY) return;
+			const latest = await refreshEnvironments();
+			const news = remoteUpdateText(event, seen, latest?.find((item) => item._id === event.resourceId));
+			if (news) toast(news, "info");
 			return;
 		}
 		if (action.startsWith("review.")) {
@@ -718,9 +823,12 @@ export default function App() {
 	const openCollection = useCallback(
 		async (summary) => {
 			try {
+				// Moves that are not saved yet must not disappear from the tree.
+				await moveQueue.current?.flush(summary._id).catch(() => null);
 				const aggregate = await collectionApi.get(summary._id);
 				setCollections((current) => current.map((item) => (item._id === aggregate._id ? aggregate : item)));
-				dispatch({ type: "collection/reconciled", collectionId: aggregate._id, name: aggregate.name, revision: aggregate.revision });
+				// This can bring a collaborator's change, so a dirty draft keeps its own base revision.
+				dispatch({ type: "collection/remote-updated", collectionId: aggregate._id, name: aggregate.name, revision: aggregate.revision });
 				return aggregate;
 			} catch (error) {
 				toast(error.message, "error");
@@ -740,6 +848,13 @@ export default function App() {
 			}),
 		);
 		setSidebarOpen(false);
+	};
+
+	/** From the command palette the focus goes to the request, not back to the old place. */
+	const openRequestAndFocus = (collection, request) => {
+		openRequest(collection, request);
+		if (!window.matchMedia("(pointer: fine)").matches) return;
+		requestAnimationFrame(() => document.querySelector('[data-testid="request-url"]')?.focus());
 	};
 
 	const updateDraft = (patch) => {
@@ -772,9 +887,29 @@ export default function App() {
 		dispatch({ type: "draft/close", tabId });
 	};
 
+	// Where a request resolves its variables. The send and the OAuth panel must use the same context.
+	const contextFor = (tab) => ({
+		...(tab.collectionId ? { collectionId: tab.collectionId, requestId: tab.request.id, collectionRevision: tab.collectionRevision } : {}),
+		...(state.activeEnvironmentId ? { environmentId: state.activeEnvironmentId, environmentRevision: activeEnvironmentRevision } : {}),
+		...(tab.replayHistoryId ? { replayHistoryId: tab.replayHistoryId } : {}),
+	});
+
 	const activeEnvironmentRevision = state.activeEnvironmentId
 		? environments.find((environment) => environment._id === state.activeEnvironmentId)?.revision
 		: undefined;
+
+	const { scope, scopeFor } = useVariableScope({
+		collection: activeCollection,
+		enabled: Boolean(profile),
+		environmentId: state.activeEnvironmentId,
+		environmentRevision: activeEnvironmentRevision,
+		refreshKey: `${historyRefresh}:${variablesVersion}`,
+		workspaceId: activeWorkspaceId,
+	});
+	const variableContext = useMemo(
+		() => ({ scope, scopeFor, onManage: () => openDialog({ kind: "environments" }) }),
+		[scope, scopeFor, openDialog],
+	);
 
 	const {
 		reconcile: startReconciliation,
@@ -856,18 +991,50 @@ export default function App() {
 		}
 	};
 
+	const exampleActions = (
+		<ExampleActions
+			busy={mockBusy}
+			canSave={Boolean(activeTab?.result?.response)}
+			mockRoute={mockMeta?.route ?? ""}
+			onCopyMockUrl={() => copyMockUrl()}
+			onMockSend={() => mockSend()}
+			onSaveExample={() => {
+				setDialogError("");
+				setExampleDialog({ mode: "from-response", example: null });
+			}}
+		/>
+	);
+
 	const responsePanel = (result) =>
 		result ? (
-			<ResponseViewer onCopyUrl={copyResolvedUrl} onInvestigate={(executionId) => openInvestigation(executionId)} result={result} />
+			<ResponseViewer
+				actions={exampleActions}
+				result={result}
+				onCopyUrl={copyResolvedUrl}
+				onInvestigate={(executionId) => openInvestigation(executionId)}
+				variableFix={{
+					activeEnvironmentId: state.activeEnvironmentId,
+					environments,
+					onManage: () => openDialog({ kind: "environments" }),
+					onSend: send,
+					onUse: changeEnvironment,
+				}}
+			/>
 		) : (
-			<section aria-label="Response" className="response-area">
-				<div className="response-placeholder">
-					<MaterialIcon size={30}>send</MaterialIcon>
-					<span>Send a request to inspect its status, timing, headers, and body.</span>
-					<span className="field-hint">
-						Ctrl/Cmd+Enter sends without saving. Every send is recorded in History with a redacted snapshot.
+			<section aria-label="Response" className="awaiting" data-testid="response-awaiting">
+				<p className="awaiting__title">No response yet</p>
+				<p className="awaiting__body">Send the request to see its status, timing, headers and body. Each send goes to History with secrets redacted.</p>
+				<p className="awaiting__keys">
+					<span>
+						<Kbd>{MOD_KEY}</Kbd>
+						<Kbd>Enter</Kbd> send
 					</span>
-				</div>
+					<span>
+						<Kbd>{MOD_KEY}</Kbd>
+						<Kbd>S</Kbd> save
+					</span>
+				</p>
+				{exampleActions}
 			</section>
 		);
 
@@ -881,26 +1048,15 @@ export default function App() {
 			tabId: activeTab.id,
 			draftVersion: activeTab.draftVersion,
 			request: activeTab.request,
-			context: {
-				...(activeTab.collectionId
-					? {
-							collectionId: activeTab.collectionId,
-							requestId: activeTab.request.id,
-							collectionRevision: activeTab.collectionRevision,
-						}
-					: {}),
-				...(state.activeEnvironmentId
-					? { environmentId: state.activeEnvironmentId, environmentRevision: activeEnvironmentRevision }
-					: {}),
-				...(activeTab.replayHistoryId ? { replayHistoryId: activeTab.replayHistoryId } : {}),
-			},
+			context: contextFor(activeTab),
 			...(authOverrides[activeTab.id] ? { authOverride: authOverrides[activeTab.id] } : {}),
 		};
 		try {
 			const result = await executionApi.send(input);
 			dispatch({ type: "draft/result", tabId: activeTab.id, executionId, result });
 			setHistoryRefresh((current) => current + 1);
-			if (result.outcome === "validation_error") toast(result.error?.message ?? "The request could not be sent.", "error");
+			// The response area explains it. Only where that area can be out of view, a message says it too.
+			if (result.outcome === "validation_error" && window.matchMedia("(max-width: 767px), (max-height: 560px)").matches) toast(result.error?.message ?? "The request could not be sent.", "error");
 		} catch (error) {
 			if (error.status && error.status < 500) {
 				dispatch({ type: "draft/status", tabId: activeTab.id, executionId, status: "error", error: error.message });
@@ -971,12 +1127,18 @@ export default function App() {
 	};
 
 	const deleteExample = async (example) => {
+		if (busy) return;
+		setBusy(true);
+		setDialogError("");
 		try {
 			await exampleApi.remove(example._id);
 			setExamplesVersion((current) => current + 1);
+			setDialog(null);
 			toast("Example deleted.");
 		} catch (error) {
-			toast(error.message, "error");
+			setDialogError(error.message);
+		} finally {
+			setBusy(false);
 		}
 	};
 
@@ -985,8 +1147,33 @@ export default function App() {
 		await cancelExecution(activeTab.id, activeTab.executionId);
 	};
 
-	const applyAggregate = async (collection, aggregate, { keepDraft = false, successMessage } = {}) => {
-		const updated = await collectionApi.update(collection._id, collection.revision, {
+	const addCollection = async (input) => {
+		const created = await collectionApi.create(input);
+		const aggregate = await collectionApi.get(created._id);
+		setCollections((current) => [...current, aggregate]);
+		savePreferences({ collectionOrder: [...orderCollections(collections, state.collectionOrder), aggregate].map((item) => item._id).slice(0, 100) });
+		return aggregate;
+	};
+
+	const exportCollection = async (summary) => {
+		try {
+			// The tree can be behind: export what the server has now.
+			const collection = await collectionApi.get(summary._id);
+			const { file, secrets } = toPostmanCollection(collection);
+			downloadFile(postmanFileName(collection.name), JSON.stringify(file, null, "\t"));
+			toast(
+				secrets.length > 0
+					? `Exported ${collection.name}. These values stay in Tracer: ${secrets.slice(0, 4).join(", ")}${secrets.length > 4 ? ` and ${secrets.length - 4} more` : ""}.`
+					: `Exported ${collection.name}.`,
+				"success",
+			);
+		} catch (error) {
+			toast(error.message, "error");
+		}
+	};
+
+	const putAggregate = (aggregate, revision) =>
+		collectionApi.update(aggregate._id, revision, {
 			name: aggregate.name,
 			description: aggregate.description ?? "",
 			variables: aggregate.variables ?? [],
@@ -994,8 +1181,65 @@ export default function App() {
 			folders: aggregate.folders ?? [],
 			requests: aggregate.requests ?? [],
 		});
+
+	// A move in the tree shows at once and is saved behind the screen.
+	const collectionsNow = useRef(collections);
+	useLayoutEffect(() => {
+		collectionsNow.current = collections;
+	}, [collections]);
+	const moveQueue = useRef(null);
+	moveQueue.current ??= createMoveQueue({
+		save: putAggregate,
+		onSaved: (saved, { from, pending }) => {
+			setCollections((current) =>
+				current.map((item) => (item._id === saved._id ? (pending ? { ...item, revision: saved.revision } : saved) : item)),
+			);
+			dispatch({ type: "collection/reconciled", collectionId: saved._id, name: saved.name, revision: saved.revision, from });
+		},
+		onFailed: async (collectionId, error) => {
+			const conflict = error.code === "COLLECTION_REVISION_CONFLICT";
+			toast(
+				conflict ? "This collection changed elsewhere. Tracer loaded the latest version. Do the move again." : `The move was not saved. ${error.message}`,
+				"error",
+			);
+			try {
+				const fresh = await collectionApi.get(collectionId);
+				setCollections((current) => current.map((item) => (item._id === fresh._id ? fresh : item)));
+				dispatch({ type: "collection/remote-updated", collectionId: fresh._id, name: fresh.name, revision: fresh.revision });
+			} catch {
+				// The toast already tells that the move was not saved.
+			}
+		},
+	});
+
+	const arrangeTree = (collectionId, edit) => {
+		const collection = collectionsNow.current.find((item) => item._id === collectionId);
+		const next = collection ? edit(collection) : collection;
+		if (!next || next === collection) return null;
+		collectionsNow.current = collectionsNow.current.map((item) => (item._id === collectionId ? next : item));
+		setCollections(collectionsNow.current);
+		moveQueue.current.push(next);
+		return next;
+	};
+
+	const arrangeCollections = async (order) => {
+		const preferences = { activeEnvironmentId: state.activeEnvironmentId, collectionOrder: order };
+		dispatch({ type: "preferences/set", preferences });
+		try {
+			await profileApi.updatePreferences({ collectionOrder: order.slice(0, 100) });
+		} catch (error) {
+			dispatch({ type: "preferences/set", preferences: { ...preferences, collectionOrder: state.collectionOrder } });
+			toast(`The new order was not saved. ${error.message}`, "error");
+		}
+	};
+
+	const applyAggregate = async (collection, aggregate, { keepDraft = false, successMessage } = {}) => {
+		// The aggregate already has the moves that wait here; only its revision is behind.
+		const moved = await moveQueue.current.flush(collection._id);
+		const from = moved?.revision ?? collection.revision;
+		const updated = await putAggregate({ ...aggregate, _id: collection._id }, from);
 		setCollections((current) => current.map((item) => (item._id === updated._id ? updated : item)));
-		dispatch({ type: "collection/reconciled", collectionId: updated._id, name: updated.name, revision: updated.revision });
+		dispatch({ type: "collection/reconciled", collectionId: updated._id, name: updated.name, revision: updated.revision, from });
 		if (!keepDraft) setDialog(null);
 		setDialogError("");
 		if (successMessage) toast(successMessage);
@@ -1046,16 +1290,12 @@ export default function App() {
 			// The draft carries the revision it was based on. A clean tab tracks the
 			// tip, so this equals the sidebar revision; a stale dirty draft sends its
 			// older base and meets the server's attributed 409 — no silent merge.
-			const result = await collectionApi.update(collection._id, activeTab.collectionRevision ?? collection.revision, {
-				name: collection.name,
-				description: collection.description ?? "",
-				variables: collection.variables ?? [],
-				auth: collection.auth ?? { mode: "none" },
-				folders: collection.folders ?? [],
-				requests: updateRequest(collection, saveRequest).requests,
-			});
+			const moved = await moveQueue.current.flush(collection._id);
+			let base = activeTab.collectionRevision ?? collection.revision;
+			if (moved && moved.from === base) base = moved.revision;
+			const result = await putAggregate(updateRequest(collection, saveRequest), base);
 			setCollections((current) => current.map((item) => (item._id === result._id ? result : item)));
-			dispatch({ type: "collection/reconciled", collectionId: result._id, name: result.name, revision: result.revision });
+			dispatch({ type: "collection/reconciled", collectionId: result._id, name: result.name, revision: result.revision, from: base });
 			dispatch({
 				type: "draft/saved",
 				tabId: saveTabId,
@@ -1078,13 +1318,24 @@ export default function App() {
 		}
 	};
 
-	const saveAsNewRequest = async ({ collectionId, folderId, name }, draftRequest = activeTab?.request, tabId = activeTab?.id ?? null) => {
-		const collection = collections.find((item) => item._id === collectionId);
-		if (!collection || !draftRequest) return;
+	const saveAsNewRequest = async (target, draftRequest = activeTab?.request, tabId = activeTab?.id ?? null) => {
+		const { name } = target;
+		if (!draftRequest) return;
 		const savedDraftVersion = tabId ? state.tabs.find((tab) => tab.id === tabId)?.draftVersion : undefined;
 		setBusy(true);
 		try {
-			const next = addRequest({ ...collection, requests: collection.requests }, { ...draftRequest, name }, folderId).aggregate;
+			let collection = collections.find((item) => target.collectionId ? item._id === target.collectionId : item.name === target.collectionName);
+			// Collection names are unique, so a retry after a failed save finds the collection that the first try made.
+			if (!collection && !target.collectionName) return;
+			collection ??= await addCollection({ name: target.collectionName });
+			let base = collection;
+			let folderId = target.folderId ?? null;
+			if (target.folderName) {
+				const added = addFolder(collection, target.folderName);
+				base = added.aggregate;
+				folderId = added.folder.id;
+			}
+			const next = addRequest(base, { ...draftRequest, name }, folderId).aggregate;
 			const updated = await applyAggregate(collection, next);
 			if (tabId) {
 				dispatch({
@@ -1133,7 +1384,9 @@ export default function App() {
 	// recorded request in a new one when the workspace is empty.
 	const showInWorkspace = (result, request) => {
 		if (activeTab) {
-			dispatch({ type: "draft/inspect", tabId: activeTab.id, result });
+			// The active tab may hold another request: label where this result came from.
+			const historySource = request ? `${request.method} ${request.urlTemplate}` : null;
+			dispatch({ type: "draft/inspect", tabId: activeTab.id, result: { ...result, fromHistory: true, historySource } });
 			return;
 		}
 		if (!request) {
@@ -1247,8 +1500,7 @@ export default function App() {
 	const openReviewPromotion = (promotion) => {
 		setReviewPromotion({ ...promotion, id: crypto.randomUUID() });
 		setProofOpen(false);
-		setSidebarTab("reviews");
-		setSidebarOpen(true);
+		showPanel("reviews");
 	};
 
 	const compareHistoryEntry = (executionId) => {
@@ -1290,18 +1542,38 @@ export default function App() {
 		return true;
 	};
 
-	const shortcutHandlers = useRef({ send: null, saveDraft: null, dialogOpen: false });
-	shortcutHandlers.current = { send, saveDraft, dialogOpen: Boolean(dialog || flightRecorder || investigation || whyInspector || runner || proofOpen || productSurface) };
+	const newTab = () => {
+		if (!openDraftTab(createDraftTab())) return;
+		// Typing or pasting replaces the sample address at once. A touch keyboard must not open by itself.
+		if (window.matchMedia("(pointer: fine)").matches) focusUrlAfterOpen.current = true;
+	};
+	useEffect(() => {
+		if (!focusUrlAfterOpen.current) return;
+		focusUrlAfterOpen.current = false;
+		const field = document.querySelector('[data-testid="request-url"]');
+		field?.focus();
+		field?.select();
+	}, [state.activeTabId]);
+	const shortcutHandlers = useRef({});
+	shortcutHandlers.current = { send, saveDraft, newTab, closeActiveTab: () => activeTab && closeTab(activeTab.id), dialogOpen: Boolean(dialog || flightRecorder || investigation || whyInspector || runner || proofOpen || productSurface) };
 
 	useEffect(() => {
 		const onKeyDown = (event) => {
 			// Every modal registers on the dialog stack, including the example, docs,
 			// versions, and workspace dialogs that the flags above do not track.
 			const dialogOpen = shortcutHandlers.current.dialogOpen || dialogStackSize() > 0;
+			if ((event.ctrlKey || event.metaKey) && !event.altKey && typeof event.key === "string" && event.key.toLowerCase() === "k") {
+				event.preventDefault();
+				setPaletteOpen((open) => (open ? false : !dialogOpen));
+				return;
+			}
 			const intent = workspaceShortcutIntent(event, { dialogOpen });
 			if (intent) event.preventDefault();
 			if (intent === "send") shortcutHandlers.current.send?.();
 			if (intent === "save") shortcutHandlers.current.saveDraft?.();
+			if (event.repeat) return;
+			if (intent === "new-tab") shortcutHandlers.current.newTab?.();
+			if (intent === "close-tab") shortcutHandlers.current.closeActiveTab?.();
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
@@ -1316,7 +1588,7 @@ export default function App() {
 			<ProfilePicker
 				error={authError}
 				loading={!profiles}
-				onLogout={signOut}
+				onLogout={performSignOut}
 				onRetry={async () => setProfiles(await profileApi.list())}
 				onSelect={chooseProfile}
 				profiles={profiles ?? []}
@@ -1325,6 +1597,37 @@ export default function App() {
 		);
 
 	const dialogActions = {
+		async importFiles(results) {
+			const saved = await applyImport(results, {
+				collectionNames: collections.map((collection) => collection.name),
+				environmentNames: environments.map((environment) => environment.name),
+				createCollection: addCollection,
+				createEnvironment: environmentApi.create,
+				async addGlobals(incoming) {
+					const current = await variablesApi.globals();
+					const merged = mergeGlobals(current.variables ?? [], incoming);
+					await variablesApi.saveGlobals(current.revision, merged.variables);
+					setVariablesVersion((version) => version + 1);
+					return merged;
+				},
+			});
+			if (saved.environments.length > 0) await refreshEnvironments();
+			if (saved.error) return saved.error;
+			const [first] = saved.collections;
+			if (first) {
+				setTree((current) => ({ ...current, open: { ...current.open, [first._id]: true } }));
+				showPanel("collections");
+			}
+			setDialog(null);
+			const count = countImport(results);
+			const parts = [
+				count.requests > 0 && `${count.requests} ${count.requests === 1 ? "request" : "requests"} into ${saved.collections.map((collection) => collection.name).join(", ")}`,
+				count.environments > 0 && `environment ${saved.environments.map((environment) => environment.name).join(", ")}`,
+				saved.globals && `${saved.globals.added} global ${saved.globals.added === 1 ? "variable" : "variables"}`,
+			].filter(Boolean);
+			toast(`Imported ${parts.join(" and ")}.`, "success");
+			return null;
+		},
 		importCurl(parsed) {
 			const imported = buildImportedTab(parsed);
 			if (!imported) return;
@@ -1336,7 +1639,9 @@ export default function App() {
 			setSidebarOpen(false);
 		},
 		async deleteCollection(collection) {
+			if (busy) return;
 			setBusy(true);
+			setDialogError("");
 			try {
 				await collectionApi.remove(collection._id, collection.revision);
 				setCollections((current) => current.filter((item) => item._id !== collection._id));
@@ -1366,10 +1671,7 @@ export default function App() {
 		async createCollection({ name, description }) {
 			setBusy(true);
 			try {
-				const created = await collectionApi.create({ name, description });
-				const aggregate = await collectionApi.get(created._id);
-				setCollections((current) => [...current, aggregate]);
-				savePreferences({ collectionOrder: [...state.collectionOrder, aggregate._id] });
+				await addCollection({ name, description });
 				setDialog(null);
 				toast("Collection created.");
 			} catch (error) {
@@ -1412,6 +1714,10 @@ export default function App() {
 			dispatch({ type: "draft/close", tabId });
 			setDialog(null);
 		},
+		confirmSignOut() {
+			setDialog(null);
+			performSignOut();
+		},
 		confirmProfileSwitch() {
 			setDialog(null);
 			performProfileSwitch();
@@ -1422,7 +1728,9 @@ export default function App() {
 			if (pendingWorkspaceId) performWorkspaceSwitch(pendingWorkspaceId);
 		},
 		async clearHistory() {
+			if (busy) return;
 			setBusy(true);
+			setDialogError("");
 			try {
 				await historyApi.clear();
 				setHistoryRefresh((current) => current + 1);
@@ -1441,6 +1749,7 @@ export default function App() {
 				toast("Folder deleted.");
 			}
 		},
+		deleteExample,
 		reloadCollection,
 		saveAsNewRequest,
 	};
@@ -1454,6 +1763,7 @@ export default function App() {
 			busy={busy}
 			collectionAuth={activeCollectionAuth}
 			collections={collections}
+			variableNames={dialog?.kind === "import" ? scopeFor(null).names : undefined}
 			dialog={dialog}
 			dialogError={dialogError}
 			onClose={() => setDialog(null)}
@@ -1640,8 +1950,94 @@ export default function App() {
 		/>
 	) : null;
 
-	return (
-		<div className="app-shell">
+	const changeEnvironment = (environmentId) => {
+		savePreferences({ activeEnvironmentId: environmentId || null });
+		if (environmentId) dispatch({ type: "environment/select", environmentId });
+	};
+	const activeRemoteNotice = activeTab?.collectionId ? (remoteNotices[`collection:${activeTab.collectionId}`] ?? null) : null;
+	const dismissRemoteNotice = (collectionId) =>
+		setRemoteNotices((current) => {
+			const next = { ...current };
+			delete next[`collection:${collectionId}`];
+			return next;
+		});
+	const navOpen = isDrawer ? sidebarOpen : !navCollapsed;
+	const closeNavigator = () => {
+		if (isDrawer) setSidebarOpen(false);
+		else setNavCollapsed(true);
+	};
+	const selectPanel = (panel) => {
+		if (panel === sidebarTab && navOpen) closeNavigator();
+		else showPanel(panel);
+	};
+	// The new theme grows as a circle from the click point (or the toggle).
+	const toggleTheme = (event) => {
+		const next = theme === "dark" ? "light" : "dark";
+		savePreferences({ theme: next });
+		revealTheme(() => {
+			applyTheme(next);
+			flushSync(() => setTheme(next));
+		}, themeOrigin(event));
+	};
+	const openProof = () => {
+		setProofSeed(null);
+		setProofOpen(true);
+	};
+	const paletteActions = [
+		{ id: "new-request", group: "Requests", label: "New request", icon: Plus, hint: "Alt+N", run: newTab },
+		{ id: "import", group: "Requests", label: "Import from Postman, OpenAPI or cURL", icon: FileInput, keywords: "paste file collection environment yaml json", run: () => openDialog({ kind: "import" }) },
+		...(activeTab
+			? [{ id: "code-snippet", group: "Requests", label: "Export request as code", icon: Code2, keywords: "snippet curl fetch", run: () => openDialog({ kind: "code-snippet" }) }]
+			: []),
+		...RAIL_PANELS.map((panel) => ({
+			id: `panel-${panel.id}`,
+			group: "Go to",
+			label: `Show ${panel.label.toLowerCase()}`,
+			icon: panel.icon,
+			run: () => showPanel(panel.id),
+		})),
+		{ id: "environments", group: "Workspace", label: "Manage environments", icon: SlidersHorizontal, keywords: "variables", run: () => openDialog({ kind: "environments" }) },
+		...environments.map((environment) => ({
+			id: `env-${environment._id}`,
+			group: "Workspace",
+			label: `Use environment: ${environment.name}`,
+			icon: Layers,
+			hidden: environment._id === state.activeEnvironmentId,
+			run: () => changeEnvironment(environment._id),
+		})),
+		// Phones hide the header environment select; this is the way back to none.
+		{
+			id: "env-none",
+			group: "Workspace",
+			label: "Use no environment",
+			icon: Layers,
+			hidden: !state.activeEnvironmentId,
+			run: () => changeEnvironment(""),
+		},
+		{ id: "local-runtime", group: "Workspace", label: "Local runtime settings", icon: Server, keywords: "localhost", run: () => openDialog({ kind: "local-runtime" }) },
+		{ id: "change-safety", group: "Verify", label: "Verify a change", icon: ShieldCheck, keywords: "change safety rehearsal", run: () => setChangeSafetyOpen(true) },
+		{ id: "proof", group: "Verify", label: "Open verification proof", icon: FileCheck2, run: openProof },
+		{ id: "theme", group: "Preferences", label: theme === "dark" ? "Use light theme" : "Use dark theme", icon: theme === "dark" ? Sun : Moon, run: toggleTheme },
+		{ id: "help", group: "Preferences", label: "Getting started", icon: CircleHelp, keywords: "help docs keyboard shortcuts", run: () => setProductSurface(DEFAULT_PRODUCT_SURFACE) },
+		{ id: "switch-profile", group: "Preferences", label: "Switch profile", icon: Users, run: switchProfile },
+	];
+	const responseState = (result) => {
+		if (!result) return "idle";
+		const status = result.response?.status;
+		if (status) return statusTone(status);
+		return result.error || result.outcome === "FAILED" ? "fail" : "idle";
+	};
+
+	const shell = (
+		<div
+			className="shell"
+			data-nav={navOpen ? "open" : "closed"}
+			data-testid="app-shell"
+			style={navigatorPanel.width ? { "--navigator-w": `${navigatorPanel.width}px` } : undefined}
+		>
+			<a className="skip-link" href="#workbench">
+				Skip to the request
+			</a>
 			{exampleDialogNode}
 			{productNode}
 			{changeSafetyNode}
@@ -1656,7 +2052,6 @@ export default function App() {
 				account={account}
 				activeEnvironmentId={state.activeEnvironmentId}
 				environments={environments}
-				localRuntime={localRuntime}
 				profile={profile}
 				theme={theme}
 				workspaceCommand={
@@ -1673,291 +2068,283 @@ export default function App() {
 						}}
 						onOpenReviews={() => {
 							setWorkspaceActivityVersion((current) => current + 1);
-							setSidebarTab("reviews");
-							setSidebarOpen(true);
+							showPanel("reviews");
 						}}
 						onSelectWorkspace={selectWorkspace}
 					/>
 				}
-				onEnvironmentChange={(environmentId) => {
-					savePreferences({ activeEnvironmentId: environmentId || null });
-					if (environmentId) dispatch({ type: "environment/select", environmentId });
-				}}
-				onLogout={switchProfile}
-				onOpenEnvironments={() => openDialog({ kind: "environments" })}
-				onOpenImport={() => openDialog({ kind: "import-curl" })}
-				onOpenLocalRuntime={() => openDialog({ kind: "local-runtime" })}
+				onEnvironmentChange={changeEnvironment}
 				onOpenChangeSafety={() => setChangeSafetyOpen(true)}
-				onOpenProof={() => {
-					setProofSeed(null);
-					setProofOpen(true);
-				}}
+				onOpenCommand={() => setPaletteOpen(true)}
+				onOpenEnvironments={() => openDialog({ kind: "environments" })}
 				onOpenProduct={(surfaceId) => setProductSurface(surfaceId || DEFAULT_PRODUCT_SURFACE)}
-				onToggleSidebar={() => {
-					setSidebarTab("collections");
-					setSidebarOpen(true);
-				}}
-				onToggleTheme={() =>
-					setTheme((current) => {
-						const next = current === "dark" ? "light" : "dark";
-						savePreferences({ theme: next });
-						return next;
-					})
-				}
+				onOpenProof={openProof}
+				onSignOut={signOut}
+				onSwitchProfile={switchProfile}
+				onToggleTheme={toggleTheme}
 			/>
-			<div className="app-body">
-				{sidebarOpen && <div aria-hidden="true" className="sidebar-scrim" onClick={() => setSidebarOpen(false)} />}
-				<aside
-					aria-label="Workspace panel"
-					className={`sidebar ${sidebarOpen ? "open" : ""}`}
-					onKeyDown={(event) => {
-						if (event.key === "Escape" && sidebarOpen) setSidebarOpen(false);
-					}}
-				>
-					<div
-						aria-label="Sidebar sections"
-						className="sidebar-tabs"
-						onKeyDown={sidebarTabs.onKeyDown}
-						ref={sidebarTabs.listRef}
-						role="tablist"
+			<nav aria-label="Workspace panels" className="rail" data-testid="rail" onKeyDown={moveRailFocus}>
+				<div className="rail__group" ref={railSlider.containerRef}>
+					<span aria-hidden="true" className="rail__indicator" ref={railSlider.indicatorRef} />
+					{RAIL_PANELS.map((panel) => {
+						const Glyph = panel.icon;
+						const current = navOpen && sidebarTab === panel.id;
+						return (
+							<button
+								aria-controls="navigator"
+								aria-current={current ? "true" : undefined}
+								aria-expanded={current}
+								className="rail__item"
+								data-testid={`rail-${panel.id}`}
+								key={panel.id}
+								type="button"
+								onClick={() => selectPanel(panel.id)}
+							>
+								<Glyph aria-hidden="true" size={19} strokeWidth={1.75} />
+								<span>{panel.label}</span>
+							</button>
+						);
+					})}
+				</div>
+				<div className="rail__group rail__group--end">
+					<button
+						aria-label={`Local runtime, ${localRuntime.enabled ? "on" : "off"}`}
+						className="rail__item"
+						data-testid="rail-local-runtime"
+						type="button"
+						onClick={() => openDialog({ kind: "local-runtime" })}
 					>
-						<button
-							aria-selected={sidebarTab === "collections"}
-							className="sidebar-tab"
-							role="tab"
-							tabIndex={sidebarTab === "collections" ? 0 : -1}
-							type="button"
-							onClick={() => setSidebarTab("collections")}
-						>
-							<MaterialIcon size={18}>folder_open</MaterialIcon> Collections
-						</button>
-						<button
-							aria-selected={sidebarTab === "history"}
-							className="sidebar-tab"
-							role="tab"
-							tabIndex={sidebarTab === "history" ? 0 : -1}
-							type="button"
-							onClick={() => setSidebarTab("history")}
-						>
-							<MaterialIcon size={18}>history</MaterialIcon> History
-						</button>
-						<button
-							aria-selected={sidebarTab === "cookies"}
-							className="sidebar-tab"
-							role="tab"
-							tabIndex={sidebarTab === "cookies" ? 0 : -1}
-							type="button"
-							onClick={() => setSidebarTab("cookies")}
-						>
-							<MaterialIcon size={18}>cookie</MaterialIcon> Cookies
-						</button>
-						<button
-							aria-selected={sidebarTab === "examples"}
-							className="sidebar-tab"
-							role="tab"
-							tabIndex={sidebarTab === "examples" ? 0 : -1}
-							type="button"
-							onClick={() => setSidebarTab("examples")}
-						>
-							<MaterialIcon size={18}>bookmark</MaterialIcon> Examples
-						</button>
-					</div>
-					{workspaceRole === "VIEWER" && (
-						<p className="workspace-readonly-banner" role="status">
-							<MaterialIcon size={16}>visibility</MaterialIcon>
-							You have read-only access to {activeWorkspace?.name ?? "this workspace"}. You can inspect shared definitions and
-							requests, but you cannot change or run them.
-						</p>
-					)}
-					{sidebarTab === "collections" ? (
-						<CollectionsSidebar
-							activeCollectionId={activeTab?.collectionId ?? null}
-							activeRequestId={activeTab?.request.id ?? null}
-							can={workspaceCapabilities}
-							collections={collections}
-							collectionOrder={state.collectionOrder}
-							loading={loadingCollections}
-							onDeleteCollection={(collection) => openDialog({ kind: "delete-collection", collection })}
-							onDeleteFolder={(collection, folder) =>
-								openDialog({
-									kind: "delete-folder",
-									collection,
-									folder,
-									message: `Delete "${folder.name}"? Requests inside it will move to the collection root.`,
+						<Server aria-hidden="true" size={19} strokeWidth={1.75} />
+						<span aria-hidden="true">Runtime</span>
+						{localRuntime.enabled && <span aria-hidden="true" className="rail__dot" />}
+					</button>
+				</div>
+			</nav>
+			<div aria-hidden="true" className="navigator__scrim" onClick={() => setSidebarOpen(false)} />
+			<aside
+				aria-label="Workspace panel"
+				className="navigator"
+				data-testid="navigator"
+				id="navigator"
+				inert={!navOpen || undefined}
+				onKeyDown={(event) => {
+					if (event.key === "Escape" && isDrawer && sidebarOpen) setSidebarOpen(false);
+				}}
+			>
+				{workspaceRole === "VIEWER" && (
+					<Notice className="navigator__readonly" icon={Eye} tone="neutral">
+						<span data-testid="workspace-readonly">
+							You can view {activeWorkspace?.name ?? "this workspace"}, but you cannot change or run its requests.
+						</span>
+					</Notice>
+				)}
+				{sidebarTab === "collections" ? (
+					<CollectionsSidebar
+						activeCollectionId={activeTab?.collectionId ?? null}
+						activeRequestId={activeTab?.request.id ?? null}
+						can={workspaceCapabilities}
+						collections={collections}
+						collectionOrder={state.collectionOrder}
+						tree={tree}
+						onTreeChange={setTree}
+						loading={loadingCollections}
+						onDeleteCollection={(collection) => openDialog({ kind: "delete-collection", collection })}
+						onDeleteFolder={(collection, folder) =>
+							openDialog({
+								kind: "delete-folder",
+								collection,
+								folder,
+								message: "Requests inside it will move to the collection root.",
+							})
+						}
+						onDeleteRequest={(collection, requestId) =>
+							runAggregateEdit(collection, (item) => removeRequest(item, requestId))
+						}
+						onDuplicateCollection={(collection) => openDialog({ kind: "duplicate-collection", collection })}
+						onEditCollection={(collection) => openDialog({ kind: "collection-settings", collection })}
+						onExportCollection={exportCollection}
+						onDuplicateFolder={(collection, folder) =>
+							runAggregateEdit(collection, (item) => duplicateFolder(item, folder.id)).then((ok) => {
+								if (ok) toast("Folder duplicated.");
+							})
+						}
+						onDuplicateRequest={(collection, requestId) =>
+							runAggregateEdit(collection, (item) => duplicateRequest(item, requestId)).then((ok) => {
+								if (ok) toast("Request duplicated.");
+							})
+						}
+						onArrange={arrangeTree}
+						onArrangeCollections={arrangeCollections}
+						onOpenVersions={(collection) =>
+							setVersionsDialog({
+								resourceType: "collection",
+								resourceId: collection._id,
+								resourceName: collection.name,
+								currentRevision: collection.revision,
+							})
+						}
+						onNewCollection={() => openDialog({ kind: "new-collection" })}
+						onNewFolder={(collection) => openDialog({ kind: "new-folder", collection })}
+						onOpenCollection={openCollection}
+						onOpenDocs={(collection) => setDocsCollectionId(collection._id)}
+						onOpenRequest={openRequest}
+						onRenameCollection={(collection) => openDialog({ kind: "rename-collection", collection })}
+						onRenameFolder={(collection, folder) => openDialog({ kind: "rename-folder", collection, folder })}
+						onRunCollection={(collection) => {
+							setRunner({ collection, folderId: null });
+							setSidebarOpen(false);
+						}}
+						onRunFolder={(collection, folder) => {
+							setRunner({ collection, folderId: folder.id });
+							setSidebarOpen(false);
+						}}
+					/>
+				) : sidebarTab === "history" ? (
+					<HistoryPanel
+						compareBaseId={comparisonBaseId}
+						refreshToken={historyRefresh}
+						onAnalyze={analyzeHistoryEntry}
+						onClear={clearHistory}
+						onCompare={compareHistoryEntry}
+						onDelete={deleteHistoryEntry}
+						onInvestigate={(executionId) => openInvestigation(executionId)}
+						onWhy={openWhyInspector}
+						onOpen={openHistoryEntry}
+						onResend={resendHistoryEntry}
+						onSaveAs={(executionId) =>
+							historyApi
+								.get(executionId)
+								.then((record) => {
+									const request = materializeReplayRequest(record);
+									if (!request) {
+										toast(
+											"This history entry was recorded before replayable request snapshots and cannot be saved.",
+											"error",
+										);
+										return;
+									}
+									openDialog({ kind: "save-request", tabId: null, request });
 								})
-							}
-							onDeleteRequest={(collection, requestId) =>
-								runAggregateEdit(collection, (item) => removeRequest(item, requestId))
-							}
-							onDuplicateCollection={(collection) => openDialog({ kind: "duplicate-collection", collection })}
-							onEditCollection={(collection) => openDialog({ kind: "collection-settings", collection })}
-							onDuplicateFolder={(collection, folder) =>
-								runAggregateEdit(collection, (item) => duplicateFolder(item, folder.id)).then((ok) => {
-									if (ok) toast("Folder duplicated.");
-								})
-							}
-							onDuplicateRequest={(collection, requestId) =>
-								runAggregateEdit(collection, (item) => duplicateRequest(item, requestId)).then((ok) => {
-									if (ok) toast("Request duplicated.");
-								})
-							}
-							onMoveFolder={(collection, folderId, delta) =>
-								runAggregateEdit(collection, (item) => moveFolder(item, folderId, delta))
-							}
-							onMoveRequest={(collection, requestId, delta) =>
-								runAggregateEdit(collection, (item) => moveRequest(item, requestId, delta))
-							}
-							onMoveRequestToFolder={(collection, requestId, folderId) =>
-								runAggregateEdit(collection, (item) => moveRequestToFolder(item, requestId, folderId))
-							}
-							onOpenVersions={(collection) =>
-								setVersionsDialog({
-									resourceType: "collection",
-									resourceId: collection._id,
-									resourceName: collection.name,
-									currentRevision: collection.revision,
-								})
-							}
-							onNewCollection={() => openDialog({ kind: "new-collection" })}
-							onNewFolder={(collection) => openDialog({ kind: "new-folder", collection })}
-							onOpenCollection={openCollection}
-							onOpenDocs={(collection) => setDocsCollectionId(collection._id)}
-							onOpenRequest={openRequest}
-							onRenameCollection={(collection) => openDialog({ kind: "rename-collection", collection })}
-							onRenameFolder={(collection, folder) => openDialog({ kind: "rename-folder", collection, folder })}
-							onReorderCollection={(collectionId, delta) => {
-								const order = [...state.collectionOrder];
-								const index = order.indexOf(collectionId);
-								const target = index + delta;
-								if (index === -1 || target < 0 || target >= order.length) return;
-								[order[index], order[target]] = [order[target], order[index]];
-								savePreferences({ collectionOrder: order });
-							}}
-							onRunCollection={(collection) => {
-								setRunner({ collection, folderId: null });
-								setSidebarOpen(false);
-							}}
-							onRunFolder={(collection, folder) => {
-								setRunner({ collection, folderId: folder.id });
-								setSidebarOpen(false);
-							}}
-						/>
-					) : sidebarTab === "history" ? (
-						<HistoryPanel
-							compareBaseId={comparisonBaseId}
-							refreshToken={historyRefresh}
-							onAnalyze={analyzeHistoryEntry}
-							onClear={clearHistory}
-							onCompare={compareHistoryEntry}
-							onDelete={deleteHistoryEntry}
-							onInvestigate={(executionId) => openInvestigation(executionId)}
-							onWhy={openWhyInspector}
-							onOpen={openHistoryEntry}
-							onResend={resendHistoryEntry}
-							onSaveAs={(executionId) =>
-								historyApi
-									.get(executionId)
-									.then((record) => {
-										const request = materializeReplayRequest(record);
-										if (!request) {
-											toast(
-												"This history entry was recorded before replayable request snapshots and cannot be saved.",
-												"error",
-											);
-											return;
-										}
-										openDialog({ kind: "save-request", tabId: null, request });
-									})
-									.catch((error) => toast(error.message, "error"))
-							}
-						/>
-					) : sidebarTab === "cookies" ? (
-						<CookiePanel refreshToken={historyRefresh} />
-					) : sidebarTab === "reviews" ? (
-						<ReviewsPanel
-							liveTick={workspaceActivityVersion}
-							profileId={profile?._id ?? null}
-							role={workspaceRole}
-							workspaceId={activeWorkspaceId}
-							promotionSeed={reviewPromotion}
-							onPromotionConsumed={() => setReviewPromotion(null)}
-							onToast={toast}
-						/>
-					) : (
-						<ExamplesPanel
-							refreshToken={examplesVersion}
-							onChanged={() => setExamplesVersion((current) => current + 1)}
-							onCopyMockUrl={copyMockUrl}
-							onCreate={() => setExampleDialog({ mode: "manual", example: null })}
-							onDelete={deleteExample}
-							onEdit={(example) => setExampleDialog({ mode: "edit", example })}
-						/>
-					)}
-				</aside>
-				<main className="workspace">
-					<div className="request-tabs">
-						<div
-							aria-label="Open requests"
-							className="request-tab-list"
-							onKeyDown={tabs.onKeyDown}
-							ref={tabs.listRef}
-							role="tablist"
-						>
-							{state.tabs.map((tab) => (
-								<div
-									aria-selected={tab.id === state.activeTabId}
-									className="request-tab"
-									key={tab.id}
-									role="tab"
-									tabIndex={tab.id === state.activeTabId ? 0 : -1}
-									onClick={() => dispatch({ type: "draft/focus", tabId: tab.id })}
-									onKeyDown={(event) => {
-										if (event.key === "Enter") {
-											event.preventDefault();
-											dispatch({ type: "draft/focus", tabId: tab.id });
-											return;
-										}
-										if (tabKeyIntent(event.key) === "close") {
-											event.preventDefault();
-											closeTab(tab.id);
-										}
+								.catch((error) => toast(error.message, "error"))
+						}
+					/>
+				) : sidebarTab === "cookies" ? (
+					<CookiePanel refreshToken={historyRefresh} />
+				) : sidebarTab === "reviews" ? (
+					<ReviewsPanel
+						liveTick={workspaceActivityVersion}
+						profileId={profile?._id ?? null}
+						role={workspaceRole}
+						workspaceId={activeWorkspaceId}
+						promotionSeed={reviewPromotion}
+						onPromotionConsumed={() => setReviewPromotion(null)}
+						onToast={toast}
+					/>
+				) : (
+					<ExamplesPanel
+						refreshToken={examplesVersion}
+						onChanged={() => setExamplesVersion((current) => current + 1)}
+						onCopyMockUrl={copyMockUrl}
+						onCreate={() => setExampleDialog({ mode: "manual", example: null })}
+						onDelete={(example) => openDialog({ kind: "delete-example", example })}
+						onEdit={(example) => setExampleDialog({ mode: "edit", example })}
+					/>
+				)}
+				<div
+					aria-label="Resize the sidebar"
+					aria-orientation="vertical"
+					aria-valuemax={520}
+					aria-valuemin={240}
+					aria-valuenow={navigatorPanel.width ?? 296}
+					className="navigator__resize"
+					onDoubleClick={navigatorPanel.reset}
+					onKeyDown={navigatorPanel.onKeyDown}
+					onPointerDown={navigatorPanel.onPointerDown}
+					role="separator"
+					tabIndex={0}
+					title="Drag to resize. Double-click resets."
+				/>
+			</aside>
+			<main className="workbench" id="workbench" tabIndex={-1}>
+				<div className="tabstrip">
+					<div aria-label="Open requests" className="tabstrip__list" onKeyDown={tabs.onKeyDown} ref={tabs.listRef} role="tablist">
+						{state.tabs.map((tab) => (
+							<div
+								aria-selected={tab.id === state.activeTabId}
+								className="tabstrip__tab"
+								data-testid="request-tab"
+								key={tab.id}
+								role="tab"
+								tabIndex={tab.id === state.activeTabId ? 0 : -1}
+								title={tab.name}
+								onClick={() => dispatch({ type: "draft/focus", tabId: tab.id })}
+								onKeyDown={(event) => {
+									if (event.key === "Enter") {
+										event.preventDefault();
+										dispatch({ type: "draft/focus", tabId: tab.id });
+										return;
+									}
+									if (tabKeyIntent(event.key) === "close") {
+										event.preventDefault();
+										closeTab(tab.id);
+									}
+								}}
+							>
+								<MethodTag method={tab.request.method} short />
+								<span className="tabstrip__name">{tab.name}</span>
+								{tab.dirty && <span aria-label="Unsaved changes" className="tabstrip__dirty" data-testid="dirty-dot" role="img" />}
+								<button
+									aria-label={`Close ${tab.name}`}
+									title="Close tab (Alt+W)"
+									className="tabstrip__close"
+									tabIndex={-1}
+									type="button"
+									onClick={(event) => {
+										event.stopPropagation();
+										closeTab(tab.id);
 									}}
 								>
-									<span className={`method-tag ${tab.request.method.toLowerCase()}`}>{tab.request.method}</span>
-									<span>{tab.name}</span>
-									{tab.dirty && <span aria-label="Unsaved changes" className="dirty-dot" />}
-									<button
-										aria-label={`Close ${tab.name}`}
-										className="request-tab-close"
-										tabIndex={-1}
-										type="button"
-										onClick={(event) => {
-											event.stopPropagation();
-											closeTab(tab.id);
-										}}
-									>
-										<MaterialIcon size={14}>close</MaterialIcon>
-									</button>
-								</div>
-							))}
-						</div>
-						<button
-							aria-label="New request"
-							className="icon-button"
-							type="button"
-							onClick={() => openDraftTab(createDraftTab())}
-						>
-							<MaterialIcon size={20}>add</MaterialIcon>
-						</button>
+									<X aria-hidden="true" size={14} strokeWidth={1.75} />
+								</button>
+							</div>
+						))}
 					</div>
-					{activeTab ? (
-						<div className="request-pane" ref={splitContainer}>
-							<div className="request-pane-top" style={{ flexBasis: `${split.ratio * 100}%` }}>
-								{activeTab.collectionId && remoteNotices[`collection:${activeTab.collectionId}`] && (
+					<IconButton className="tabstrip__new" aria-keyshortcuts="Alt+N" data-testid="new-request" icon={Plus} label="New request (Alt+N)" size="sm" onClick={newTab} />
+					<Button
+						aria-label="Import from Postman, OpenAPI or cURL"
+						className="tabstrip__import"
+						icon={FileInput}
+						size="sm"
+						title="Import from Postman, OpenAPI or cURL"
+						variant="ghost"
+						onClick={() => openDialog({ kind: "import" })}
+					>
+						<span className="topbar__hide-md">Import</span>
+					</Button>
+				</div>
+				{activeTab ? (
+					<div
+						className="trace"
+						data-sending={["running", "reconciling"].includes(activeTab.status) ? "true" : undefined}
+						data-resizing={split.dragging ? "true" : undefined}
+						data-testid="trace"
+						ref={splitContainer}
+					>
+						<section
+							aria-label="Request"
+							className="trace__stage trace__stage--request"
+							data-state={activeTab.dirty ? "dirty" : "saved"}
+							style={{ flexBasis: `${split.ratio * 100}%` }}
+						>
+							<div aria-hidden="true" className="trace__gutter">
+								<span className="trace__node" />
+							</div>
+							<div className="trace__content">
+								{activeRemoteNotice && (
 									<RemoteChangeBanner
-										actorName={remoteNotices[`collection:${activeTab.collectionId}`].actorName}
-										resourceName={remoteNotices[`collection:${activeTab.collectionId}`].resourceName}
-										revision={remoteNotices[`collection:${activeTab.collectionId}`].revision}
+										actorName={activeRemoteNotice.actorName}
+										resourceName={activeRemoteNotice.resourceName}
+										revision={activeRemoteNotice.revision}
 										onCompare={() => {
 											const collection = collections.find((item) => item._id === activeTab.collectionId);
 											setVersionsDialog({
@@ -1967,20 +2354,10 @@ export default function App() {
 												currentRevision: collection?.revision ?? activeTab.collectionRevision,
 											});
 										}}
-										onKeepEditing={() =>
-											setRemoteNotices((current) => {
-												const next = { ...current };
-												delete next[`collection:${activeTab.collectionId}`];
-												return next;
-											})
-										}
+										onKeepEditing={() => dismissRemoteNotice(activeTab.collectionId)}
 										onReload={async () => {
 											await reloadCollection(activeTab.collectionId, activeTab.id);
-											setRemoteNotices((current) => {
-												const next = { ...current };
-												delete next[`collection:${activeTab.collectionId}`];
-												return next;
-											});
+											dismissRemoteNotice(activeTab.collectionId);
 										}}
 									/>
 								)}
@@ -1989,89 +2366,135 @@ export default function App() {
 									canExecute={workspaceCapabilities.execute === true}
 									canWrite={workspaceCapabilities.writeCollections === true}
 									collectionAuth={activeCollectionAuth}
-									draftVersion={activeTab.draftVersion}
-									environments={environments}
+									dirty={activeTab.dirty}
+									executionContext={contextFor(activeTab)}
 									executionPolicy={executionPolicy}
 									hasCollection={Boolean(activeTab.collectionId)}
 									request={activeTab.request}
 									running={["running", "reconciling"].includes(activeTab.status)}
 									savedName={activeTab.collectionName}
-									onCancel={() => {
-										openDraftTab(createDraftTab());
-									}}
+									onCancel={newTab}
 									onChange={updateDraft}
 									onExport={() => openDialog({ kind: "code-snippet" })}
-									onOverrideChange={(override) =>
-										setAuthOverrides((current) => ({ ...current, [activeTab.id]: override }))
-									}
+									onOverrideChange={(override) => setAuthOverrides((current) => ({ ...current, [activeTab.id]: override }))}
+									onPasteCurl={(text) => openDialog({ kind: "import", text })}
 									onSave={saveDraft}
 									onSend={["running", "reconciling"].includes(activeTab.status) ? cancel : send}
 								/>
-								{localRuntime.enabled && (
-									<div className="status-banner warning" role="status">
-										<MaterialIcon size={16}>warning</MaterialIcon>
-										{activeLocalHost
-											? `This request targets ${activeLocalHost}, an approved Local Runtime host, and is sent from this server.`
-											: "Local Runtime is on. Only requests to approved local hosts use local access."}
-									</div>
-								)}
-								{activeTab.status === "reconciling" && (
-									<div className="status-banner warning" role="status">
-										<span className="spinner" />
-										Checking whether this send was recorded before the connection dropped…
-									</div>
-								)}
-								{activeTab.dirty && (
-									<div className="status-banner" role="status">
-										<MaterialIcon size={16}>edit</MaterialIcon>Unsaved changes. Ctrl/Cmd+S saves into the collection.
+								{(localRuntime.enabled || activeTab.status === "reconciling") && (
+									<div className="trace__status">
+										{localRuntime.enabled && (
+											<Notice icon={Server} tone="warn">
+												{activeLocalHost
+													? `This request goes to ${activeLocalHost}, an approved local host. This server sends it.`
+													: "Local runtime is on. Only requests to approved local hosts use local access."}
+											</Notice>
+										)}
+										{activeTab.status === "reconciling" && (
+											<Notice icon={null} tone="info">
+												<span className="row">
+													<Spinner size={14} />
+													Checking whether History recorded this send before the connection dropped.
+												</span>
+											</Notice>
+										)}
 									</div>
 								)}
 							</div>
-							<div
-								aria-label="Resize request and response panes"
-								aria-orientation="horizontal"
-								className="pane-splitter"
-								onKeyDown={split.onKeyDown}
-								onPointerDown={split.onPointerDown}
-								role="separator"
-								tabIndex={0}
-								title="Drag to resize. Arrow keys adjust; Enter resets."
-							/>
-							<div className="request-pane-bottom">
-								<ExampleActions
-									busy={mockBusy}
-									canSave={Boolean(activeTab.result?.response)}
-									mockRoute={mockMeta?.route ?? ""}
-									onCopyMockUrl={copyMockUrl}
-									onMockSend={mockSend}
-									onSaveExample={() => {
-										setDialogError("");
-										setExampleDialog({ mode: "from-response", example: null });
-									}}
-								/>
+						</section>
+						<div
+							aria-label="Resize request and response"
+							aria-orientation="horizontal"
+							aria-valuemax={100}
+							aria-valuemin={0}
+							aria-valuenow={Math.round(split.ratio * 100)}
+							className="splitter"
+							onKeyDown={split.onKeyDown}
+							onPointerDown={split.onPointerDown}
+							role="separator"
+							tabIndex={0}
+							title="Drag to resize. Arrow keys adjust. Enter resets."
+						/>
+						<section
+							aria-label="Response"
+							className="trace__stage trace__stage--response"
+							data-state={responseState(activeTab.result)}
+							onWheel={passWheel}
+						>
+							<div aria-hidden="true" className="trace__gutter">
+								<span className="trace__node" />
+							</div>
+							<div className="trace__content">
 								<MockResultBanner mock={activeTab.result?.mock ?? null} onCopyMockUrl={copyMockUrl} />
 								{responsePanel(activeTab.result)}
 							</div>
-						</div>
-					) : (
-						<section className="workspace-empty">
-							<span className="empty-illustration">
-								<MaterialIcon size={30}>send</MaterialIcon>
-							</span>
-							<h2>Start a request</h2>
-							<p>
-								Open a saved request from a collection, or create a scratch request to explore the seeded local demo target
-								at <code>http://127.0.0.1:8000/demo/v1</code>.
-							</p>
-							<div>
-								<button className="primary-button" type="button" onClick={() => openDraftTab(createDraftTab())}>
-									New request
-								</button>
-							</div>
 						</section>
-					)}
-				</main>
-			</div>
+					</div>
+				) : (
+					<section aria-labelledby="start-title" className="start" data-testid="workspace-empty">
+						<span className="start__mark">
+							<TracerMark size={36} />
+						</span>
+						<h1 className="start__title" id="start-title">
+							Start a request
+						</h1>
+						<p className="start__body">
+							Open a saved request from a collection, or start a new one. The local demo API answers at{" "}
+							<code>http://127.0.0.1:8000/demo/v1</code>.
+						</p>
+						<div className="start__actions">
+							<Button data-testid="start-new-request" icon={Plus} variant="primary" onClick={newTab}>
+								New request
+							</Button>
+							<Button icon={FileInput} onClick={() => openDialog({ kind: "import" })}>
+								Import
+							</Button>
+						</div>
+						<StartList
+							saved={collections.flatMap((collection) => (collection.requests ?? []).map((request) => ({ collection, request }))).slice(0, 5)}
+							onOpenRecent={(item) => {
+								const matches = collections.flatMap((collection) =>
+									(collection.requests ?? [])
+										.filter((request) => request.name === item.name && request.method === item.method)
+										.map((request) => ({ collection, request })),
+								);
+								// The saved request is better than a copy of the send, when it is clear which one it is.
+								if (matches.length === 1) openRequest(matches[0].collection, matches[0].request);
+								else openHistoryEntry(item.executionId, { reopen: true });
+							}}
+							onOpenSaved={openRequest}
+						/>
+						<dl className="start__keys">
+							<dt>
+								<Kbd>{MOD_KEY}</Kbd>
+								<Kbd>K</Kbd>
+							</dt>
+							<dd>Search requests and commands</dd>
+							<dt>
+								<Kbd>Alt</Kbd>
+								<Kbd>N</Kbd>
+							</dt>
+							<dd>New request tab (Alt W closes it)</dd>
+							<dt>
+								<Kbd>{MOD_KEY}</Kbd>
+								<Kbd>Enter</Kbd>
+							</dt>
+							<dd>Send the request</dd>
+							<dt>
+								<Kbd>{MOD_KEY}</Kbd>
+								<Kbd>S</Kbd>
+							</dt>
+							<dd>Save to the collection</dd>
+							<dt>
+								<Kbd>Alt</Kbd>
+								<Kbd>↑</Kbd>
+								<Kbd>↓</Kbd>
+							</dt>
+							<dd>Move the selected sidebar row</dd>
+						</dl>
+					</section>
+				)}
+			</main>
 			{dialogNode}
 			{docsCollection && <DocsView collection={docsCollection} onClose={() => setDocsCollectionId(null)} />}
 			{dialog?.kind === "environments" && (
@@ -2101,6 +2524,7 @@ export default function App() {
 						toast("Environment saved.");
 					}}
 					onSelect={(environmentId) => savePreferences({ activeEnvironmentId: environmentId })}
+					onVariablesChanged={() => setVariablesVersion((current) => current + 1)}
 				/>
 			)}
 			{dialog?.kind === "local-runtime" && (
@@ -2112,22 +2536,28 @@ export default function App() {
 					onSave={saveLocalRuntime}
 				/>
 			)}
-			<div aria-live="polite" className="toast-region">
-				{toasts.map((item) => (
-					<div className={`toast ${item.tone}`} key={item.id}>
-						<MaterialIcon size={16}>
-							{item.tone === "error"
-								? "error"
-								: item.tone === "warning"
-									? "warning"
-									: item.tone === "success"
-										? "check"
-										: "info"}
-						</MaterialIcon>
-						<span>{item.message}</span>
-					</div>
-				))}
+			{paletteOpen && (
+				<CommandPalette
+					actions={paletteActions}
+					collections={collections}
+					onClose={() => setPaletteOpen(false)}
+					onOpenRequest={openRequestAndFocus}
+				/>
+			)}
+			<div aria-live="polite" className="toasts" data-testid="toasts">
+				{toasts.map((item) => {
+					const tone = TOAST_TONES[item.tone] ?? TOAST_TONES.info;
+					const Glyph = tone.icon;
+					return (
+						<div className={`toast toast--${tone.name}`} data-leaving={item.leaving || undefined} data-testid="toast" data-tone={tone.name} key={item.id} role={tone.name === "fail" ? "alert" : undefined}>
+							<Glyph aria-hidden="true" size={16} strokeWidth={1.75} />
+							<span>{item.message}</span>
+						</div>
+					);
+				})}
 			</div>
 		</div>
 	);
+
+	return <VariableProvider value={variableContext}>{shell}</VariableProvider>;
 }

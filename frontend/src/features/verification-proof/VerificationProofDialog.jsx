@@ -1,9 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MaterialIcon } from "../../shared/components/MaterialIcon.jsx";
-import { Modal } from "../../shared/components/Modal.jsx";
-import { useRovingTabs } from "../../shared/hooks/useRovingTabs.js";
-import { VERIFICATION_WORKFLOW } from "../product/product-content.js";
-import { WorkflowProgression } from "../product/WorkflowProgression.jsx";
+import { CircleHelp, Download, FileSearch, RefreshCw, ShieldCheck } from "lucide-react";
+import {
+	Badge,
+	Button,
+	CodeBlock,
+	CopyButton,
+	DialogBody,
+	DialogFooter,
+	DialogHeader,
+	EmptyState,
+	Field,
+	Menu,
+	Notice,
+	Sheet,
+	Spinner,
+	Tab,
+	TabList,
+	TabPanel,
+	Tabs,
+	TextArea,
+	Verdict,
+} from "../../shared/ui/index.js";
 import { verificationProofApi } from "./verification-proof.api.js";
 import {
 	contractRows,
@@ -13,37 +30,68 @@ import {
 	integrityDetails,
 	looksLikeProofArtifact,
 	proofErrorMessage,
-	rehearsalLine,
-	reviewPromotionOptions,
 	reasonTexts,
+	rehearsalLine,
 	reportHeadline,
 	reportTone,
+	reviewPromotionOptions,
 	safeFilename,
 	stateReasonCodes,
-	statusLabel,
 	verificationStateBadge,
 } from "./proof-view.js";
 
-// Phase 47C — Verification Proof dialog.
+// Verification proof surface.
 //
-// This component is presentation only. It issues Phase 47B requests and renders
-// exactly what the backend returns:
-//
-//   * It never builds a proof, never recomputes a fingerprint, and never decides
-//     whether a proof is current.
-//   * It never upgrades a state. A STALE or UNKNOWN proof is rendered as such.
-//   * Import is inspection-only: it never executes, sends, saves, or mutates the
-//     workspace verification.
-//
-// The dialog can be opened from two places, both of which land here:
-//   * "View Verification Proof" in the workspace command rail (import path), and
-//   * the Flight Recorder / runner, when a proof is available.
+// Presentation only. Every state, status and reason on this surface is copied
+// from a backend response. The view never builds a proof, never recomputes a
+// fingerprint, never decides whether a proof is current, and never upgrades a
+// state. Import is inspection-only: nothing is executed, sent or saved.
 export const PROOF_TABS = [
 	{ id: "proof", label: "Proof" },
-	{ id: "evidence", label: "Evidence" },
+	{ id: "evidence", label: "Requests" },
 	{ id: "integrity", label: "Integrity" },
-	{ id: "import", label: "Import & Verify" },
+	{ id: "import", label: "Import" },
 ];
+
+const CHECK_LABELS = {
+	structure: "Artifact structure",
+	schemaVersion: "Schema version",
+	fingerprint: "Fingerprint",
+	fixedPoint: "Fingerprint recomputation",
+	consistency: "Internal consistency",
+	snapshotBinding: "Snapshot is current",
+	environmentBinding: "Environment is current",
+	evidenceConsistency: "Evidence agrees",
+};
+
+const CHECK_TONE = { PASS: "ok", FAIL: "fail" };
+
+const MODEL_TONE = { success: "ok", warning: "warn", danger: "fail", unknown: "neutral", neutral: "neutral" };
+
+// What to do next for each non-current report status. The status itself is the
+// backend's; this text only tells the user how to act on it.
+const STATUS_GUIDANCE = {
+	STALE: {
+		tone: "warn",
+		title: "This proof is out of date",
+		body: "The snapshot or environment changed after Tracer wrote this proof. Run change safety again to get a current proof.",
+	},
+	MISMATCH: {
+		tone: "fail",
+		title: "Current evidence contradicts this proof",
+		body: "Do not rely on this proof. Investigate the affected requests, then run change safety again.",
+	},
+	INVALID: {
+		tone: "fail",
+		title: "This proof failed its integrity check",
+		body: "The artifact may have been changed after it was written. Do not act on its claims. Get a new proof from its source.",
+	},
+	UNKNOWN: {
+		tone: "neutral",
+		title: "Tracer cannot confirm this proof is current",
+		body: "No current snapshot and environment were available to compare. Unknown is not a pass. Run change safety for the current snapshot.",
+	},
+};
 
 function downloadText(filename, text) {
 	const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
@@ -54,144 +102,192 @@ function downloadText(filename, text) {
 	URL.revokeObjectURL(url);
 }
 
-function Fingerprint({ label, value }) {
+function Fact({ label, value, code = false, copy = false }) {
 	return (
-		<div className="recorder-evidence-row">
-			<span>{label}</span>
-			<code title={value ?? "Unavailable"}>{value ? `${value.slice(0, 20)}…` : "—"}</code>
-		</div>
+		<>
+			<dt>{label}</dt>
+			<dd className="vproof__fact-value">
+				{value ? <span className={code ? "code" : undefined}>{value}</span> : <span className="muted">Not recorded</span>}
+				{copy && value && <CopyButton label={`Copy ${label.toLowerCase()}`} size="sm" text={value} />}
+			</dd>
+		</>
 	);
 }
 
-function CountGrid({ rows }) {
-	if (rows.length === 0) return <p className="kv-empty">No request counts are committed in this proof.</p>;
+function Counts({ rows, label }) {
 	return (
-		<div className="proof-count-grid">
+		<ul aria-label={label} className="vproof__counts">
 			{rows.map((row) => (
-				<div className={`proof-count ${row.tone === "warning" ? "warning" : ""}`} key={row.key}>
-					<span>{row.label}</span>
-					<strong>{row.value}</strong>
-				</div>
+				<li className={`vproof__count vproof__count--${MODEL_TONE[row.tone] ?? "neutral"}`} key={row.key}>
+					<span className="vproof__count-value num">{row.value}</span>
+					<span className="vproof__count-label">{row.label}</span>
+				</li>
 			))}
-		</div>
+		</ul>
 	);
 }
 
-function Headline({ report }) {
+/** The headline: the backend report status as the stamp, and what the proof says. */
+function Headline({ proof, report, checking }) {
+	if (!report) {
+		return (
+			<div className="vproof__headline" data-testid="proof-headline" role="status">
+				{checking ? (
+					<p className="vproof__checking">
+						<Spinner size={16} />
+						Checking this proof with Tracer…
+					</p>
+				) : (
+					<>
+						<Verdict size="lg" state="UNKNOWN" />
+						<div className="vproof__headline-text">
+							<p className="vproof__headline-title">Not checked</p>
+							<p className="vproof__headline-detail">Tracer has not reported on this proof yet. Re-verify it to get its status.</p>
+						</div>
+					</>
+				)}
+			</div>
+		);
+	}
 	const headline = reportHeadline(report);
+	const status = String(report.status ?? "UNKNOWN");
+	const environment =
+		proof?.identity?.targetEnvironment?.environmentName ?? proof?.identity?.targetEnvironment?.environmentId ?? "an unknown environment";
+	const snapshot = proof?.identity?.snapshot?.snapshotId ?? "an unknown snapshot";
 	return (
-		<div className={`proof-headline ${headline.tone}`} role="status">
-			<MaterialIcon size={18}>{headline.tone === "success" ? "check" : headline.tone === "unknown" ? "info" : "warning"}</MaterialIcon>
-			<div>
-				<strong>{headline.title}</strong>
-				<p>{headline.detail}</p>
+		<div className="vproof__headline" data-testid="proof-headline" role="status">
+			<Verdict
+				className={reportTone(report) === "success" ? "vproof__stamp--current" : undefined}
+				data-testid="proof-status"
+				size="lg"
+				state={status}
+			/>
+			<div className="vproof__headline-text">
+				<p className="vproof__headline-title">{headline.title}</p>
+				<p className="vproof__headline-detail">
+					Covers snapshot <span className="code">{snapshot}</span> against {environment}. {headline.detail}
+				</p>
 			</div>
 		</div>
 	);
 }
 
-// A proof is only rendered as evidence when the backend report says it is VALID.
-// Every other status keeps its own non-green presentation.
-function ProofView({ proof, report, promotionOptions, onPromote, promoteBusy }) {
-	if (!proof) return <p className="kv-empty">Load or import a verification proof to inspect it.</p>;
+function Checks({ report }) {
+	const entries = Object.entries(report?.checks ?? {});
+	if (entries.length === 0) return null;
+	return (
+		<section className="stack vproof__section" aria-labelledby="vproof-checks">
+			<h3 className="section-title" id="vproof-checks">
+				Checks
+			</h3>
+			<ul className="rows vproof__checks">
+				{entries.map(([key, value]) => (
+					<li className="vproof__check" key={key}>
+						<span>{CHECK_LABELS[key] ?? key}</span>
+						<Badge tone={CHECK_TONE[value] ?? "neutral"}>{String(value)}</Badge>
+					</li>
+				))}
+			</ul>
+		</section>
+	);
+}
+
+function ProofView({ proof, report, checking }) {
+	if (!proof) return null;
 	const counts = countRows(proof.counts);
 	const contracts = contractRows(proof.contracts);
 	const drift = driftSummary(proof.drift);
 	const reasons = report ? reasonTexts(report.reasons) : stateReasonCodes(proof);
+	const guidance = report ? STATUS_GUIDANCE[report.status] : null;
+	const identity = proof.identity ?? {};
 
 	return (
-		<div className="recorder-stack">
-			<Headline report={report} />
-			{onPromote && promotionOptions.length > 0 && (
-				<section className="recorder-card" aria-label="Review actions">
-					<h3>Promote to Review</h3>
-					<p className="field-hint">
-						Tracer carries this exact validated proof into the review. No copy/paste, no retyping technical state, and no new verification run.
-					</p>
-					<div className="recorder-actions">
-						{promotionOptions.map((option) => (
-							<button
-								key={option.findingType}
-								disabled={promoteBusy}
-								type="button"
-								onClick={() => onPromote(option)}
-							>
-								<MaterialIcon size={17}>rate_review</MaterialIcon>
-								{promoteBusy ? "Preparing review…" : option.label}
-							</button>
-						))}
-					</div>
-				</section>
+		<div className="stack vproof__view" style={{ "--gap": "var(--space-6)" }}>
+			<Headline checking={checking} proof={proof} report={report} />
+
+			{guidance && (
+				<div data-testid="proof-status-notice">
+					<Notice title={guidance.title} tone={guidance.tone}>
+						{guidance.body}
+					</Notice>
+				</div>
 			)}
-			<div className="recorder-summary-grid">
-				<div><span>Verification state</span><strong>{verificationStateBadge(proof.state).label}</strong></div>
-				<div><span>Report status</span><strong>{statusLabel(report?.status)}</strong></div>
-				<div><span>Snapshot</span><strong>{proof.identity?.snapshot?.snapshotId ?? "—"}</strong></div>
-				<div><span>Target environment</span><strong>{proof.identity?.targetEnvironment?.environmentName ?? proof.identity?.targetEnvironment?.environmentId ?? "—"}</strong></div>
-			</div>
 
-			<section className="recorder-card">
-				<h3>Snapshot &amp; environment identity</h3>
-				<Fingerprint label="Snapshot id" value={proof.identity?.snapshot?.snapshotId} />
-				<Fingerprint label="Snapshot fingerprint" value={proof.identity?.snapshot?.snapshotFingerprint} />
-				<Fingerprint label="Environment id" value={proof.identity?.targetEnvironment?.environmentId} />
-				<Fingerprint label="Environment fingerprint" value={proof.identity?.targetEnvironment?.environmentFingerprint} />
-				{report?.current ? (
-					<p className="field-hint">
-						Current observed {report.current.snapshot ? `snapshot ${report.current.snapshot.snapshotId}` : "snapshot unknown"} ·{" "}
-						{report.current.targetEnvironment ? `environment ${report.current.targetEnvironment.environmentId}` : "environment unknown"}
-					</p>
-				) : (
-					<p className="field-hint">No current identity was supplied, so currency is unknown rather than current.</p>
-				)}
-			</section>
-
-			<section className="recorder-card">
-				<h3>Rehearsal run</h3>
-				<Fingerprint label="Plan id" value={proof.identity?.planId} />
-				<Fingerprint label="Run id" value={proof.identity?.runId} />
-				<Fingerprint label="Run identity fingerprint" value={proof.identity?.runIdentityFingerprint} />
-				<p className="field-hint">{rehearsalLine(proof.rehearsal)}</p>
-			</section>
-
-			<section className="recorder-card">
-				<h3>Verification counts</h3>
-				<CountGrid rows={counts} />
+			<section className="stack vproof__section" aria-labelledby="vproof-state">
+				<div className="row row--wrap">
+					<h3 className="section-title" id="vproof-state">
+						Verification state
+					</h3>
+					<Verdict size="sm" state={proof.state ?? "UNKNOWN"} />
+				</div>
 				{reasons.length > 0 && (
-					<div className="proof-reasons">
+					<ul className="vproof__reasons">
 						{reasons.map((reason) => (
-							<p key={reason.code}>{reason.text}</p>
+							<li key={reason.code}>{reason.text}</li>
 						))}
-					</div>
+					</ul>
 				)}
-			</section>
-
-			<section className="recorder-card">
-				<h3>Contract compatibility</h3>
-				{contracts.present ? (
-					<CountGrid rows={contracts.rows} />
+				{counts.length > 0 ? (
+					<Counts label="Request counts" rows={counts} />
 				) : (
-					<p className="field-hint">{contracts.note}</p>
+					<p className="muted">This proof commits no request counts.</p>
 				)}
 			</section>
 
-			<section className={`recorder-card ${drift.blockingCount > 0 ? "proof-card-danger" : ""}`}>
-				<h3>Environment drift</h3>
-				<p className="field-hint">{drift.label}</p>
-				{drift.blocking.map((finding, index) => (
-					<p key={`${finding.category}:${finding.path ?? index}`}>
-						<strong>{finding.severity ?? "unknown"}</strong> · {String(finding.category ?? "").replaceAll("_", " ").toLowerCase()}
-						{finding.path ? ` · ${finding.path}` : ""}
-						{finding.status ? ` · ${finding.status}` : ""}
+			<Checks report={report} />
+
+			<section className="stack vproof__section" aria-labelledby="vproof-facts">
+				<h3 className="section-title" id="vproof-facts">
+					Identity
+				</h3>
+				<dl className="facts">
+					<Fact code copy label="Proof ID" value={proof.proofId} />
+					<Fact label="Verified at" value={proof.verifiedAt} />
+					<Fact code label="Snapshot ID" value={identity.snapshot?.snapshotId} />
+					<Fact code label="Snapshot fingerprint" value={identity.snapshot?.snapshotFingerprint} />
+					<Fact label="Target environment" value={identity.targetEnvironment?.environmentName} />
+					<Fact code label="Environment ID" value={identity.targetEnvironment?.environmentId} />
+					<Fact code label="Environment fingerprint" value={identity.targetEnvironment?.environmentFingerprint} />
+					<Fact code label="Plan ID" value={identity.planId} />
+					<Fact code label="Run ID" value={identity.runId} />
+					<Fact code label="Run fingerprint" value={identity.runIdentityFingerprint} />
+					<Fact code copy label="Proof fingerprint" value={proof.fingerprint} />
+				</dl>
+				{report?.current ? (
+					<p className="muted">
+						Tracer compared this proof with the current snapshot{" "}
+						<span className="code">{report.current.snapshot?.snapshotId ?? "unknown"}</span> and environment{" "}
+						<span className="code">{report.current.targetEnvironment?.environmentId ?? "unknown"}</span>.
 					</p>
-				))}
+				) : (
+					<p className="muted">No current identity was supplied, so currency is unknown, not current.</p>
+				)}
 			</section>
 
-			<section className="recorder-card">
-				<h3>Proof identity</h3>
-				<Fingerprint label="Proof fingerprint" value={proof.fingerprint} />
-				<Fingerprint label="Verified at" value={proof.verifiedAt} />
-				<p className="field-hint">The fingerprint is computed by Tracer over the proof content. This view never recomputes it.</p>
+			<section className="stack vproof__section" aria-labelledby="vproof-evidence">
+				<h3 className="section-title" id="vproof-evidence">
+					What was checked
+				</h3>
+				<dl className="facts">
+					<dt>Rehearsal</dt>
+					<dd>{rehearsalLine(proof.rehearsal)}</dd>
+					<dt>Environment drift</dt>
+					<dd>{drift.label}</dd>
+					<dt>Contracts</dt>
+					<dd>{contracts.present ? <Counts label="Contract comparison" rows={contracts.rows} /> : contracts.note}</dd>
+				</dl>
+				{drift.blocking.length > 0 && (
+					<ul className="rows vproof__drift">
+						{drift.blocking.map((finding, index) => (
+							<li className="vproof__drift-row" key={`${finding.category}:${finding.path ?? index}`}>
+								<Badge tone="fail">{finding.severity ?? "unknown"}</Badge>
+								<span>{String(finding.category ?? "").replaceAll("_", " ").toLowerCase()}</span>
+								{finding.path && <span className="code">{finding.path}</span>}
+								{finding.status && <span className="muted">{finding.status}</span>}
+							</li>
+						))}
+					</ul>
+				)}
 			</section>
 		</div>
 	);
@@ -199,30 +295,59 @@ function ProofView({ proof, report, promotionOptions, onPromote, promoteBusy }) 
 
 function EvidenceView({ proof }) {
 	const rows = useMemo(() => evidenceRows(proof), [proof]);
-	if (!proof) return <p className="kv-empty">No proof is loaded, so there is no per-request evidence to show.</p>;
-	if (rows.length === 0) return <p className="kv-empty">This proof commits no per-request evidence rows.</p>;
+	if (!proof) return null;
+	if (rows.length === 0) {
+		return (
+			<EmptyState size="sm" title="No request evidence">
+				This proof commits no per-request evidence rows.
+			</EmptyState>
+		);
+	}
 	return (
-		<div className="recorder-stack">
-			<p className="field-hint">Evidence references only. Bodies, credentials, and resolved secret environment values are never part of a proof.</p>
-			<div className="proof-evidence-table">
-				<div className="proof-evidence-head">
-					<span>Request</span>
-					<span>Impact</span>
-					<span>Contract</span>
-					<span>Verification</span>
-					<span>Evidence</span>
-				</div>
-				{rows.map((row) => (
-					<div className="proof-evidence-row" key={row.requestId}>
-						<span className="proof-request-id" title={row.requestId}>{row.requestId}</span>
-						<span>{row.impacted ? `Impacted${row.impactKind ? ` (${row.impactKind})` : ""}` : "Not impacted"}</span>
-						<span>{row.contractState}</span>
-						<span className={`status-pill ${verificationStateBadge(row.verificationState).tone}`}>{verificationStateBadge(row.verificationState).label}</span>
-						<span>
-							{row.evidenceCount === 0 ? "—" : row.evidenceRefs.map((ref) => `${ref.kind}:${ref.refId}`).join(", ")}
-						</span>
-					</div>
-				))}
+		<div className="stack">
+			<p className="muted">Evidence references only. Bodies, credentials and secret values are never part of a proof.</p>
+			<div className="table-wrap">
+				<table className="table">
+					<thead>
+						<tr>
+							<th scope="col">Request</th>
+							<th scope="col">Impact</th>
+							<th scope="col">Contract</th>
+							<th scope="col">Verification</th>
+							<th scope="col">Evidence</th>
+						</tr>
+					</thead>
+					<tbody>
+						{rows.map((row) => {
+							const badge = verificationStateBadge(row.verificationState);
+							return (
+								<tr key={row.requestId}>
+									<td>
+										<span className="code">{row.requestId}</span>
+									</td>
+									<td>{row.impacted ? `Impacted${row.impactKind ? ` (${row.impactKind})` : ""}` : "Not impacted"}</td>
+									<td>{row.contractState}</td>
+									<td>
+										<Badge tone={MODEL_TONE[badge.tone] ?? "neutral"}>{badge.label}</Badge>
+									</td>
+									<td>
+										{row.evidenceCount === 0 ? (
+											<span className="muted">None</span>
+										) : (
+											<ul className="vproof__refs">
+												{row.evidenceRefs.map((ref) => (
+													<li className="code" key={`${ref.kind}:${ref.refId}`}>
+														{ref.kind}:{ref.refId}
+													</li>
+												))}
+											</ul>
+										)}
+									</td>
+								</tr>
+							);
+						})}
+					</tbody>
+				</table>
 			</div>
 		</div>
 	);
@@ -230,35 +355,33 @@ function EvidenceView({ proof }) {
 
 function IntegrityView({ proof, artifact }) {
 	const details = integrityDetails(proof, artifact);
-	if (!details) return <p className="kv-empty">No proof is loaded, so there is no integrity metadata to show.</p>;
+	if (!details) return null;
 	return (
-		<div className="recorder-stack">
-			<p className="field-hint">Compact integrity and provenance metadata. This is secondary detail; the primary proof view is on the Proof tab.</p>
-			<section className="recorder-card">
-				<h3>Integrity</h3>
-				<Fingerprint label="Proof id" value={details.proofId} />
-				<Fingerprint label="Fingerprint" value={details.fingerprint} />
-				<Fingerprint label="Fingerprint key id" value={details.fingerprintKeyId} />
-				<Fingerprint label="Schema version" value={details.schemaVersion === null ? null : String(details.schemaVersion)} />
-				<Fingerprint label="Integrity algorithm" value={details.algorithm} />
-				<Fingerprint label="Canonicalization" value={details.canonicalization} />
-				<Fingerprint label="Verified at" value={details.verifiedAt} />
-			</section>
-			<section className="recorder-card">
-				<h3>Provenance</h3>
-				<Fingerprint label="Source count" value={String(details.provenanceCount)} />
-				{artifact ? <Fingerprint label="Artifact fingerprint" value={details.artifactFingerprint} /> : <p className="field-hint">No portable artifact wrapper is loaded.</p>}
-			</section>
-			<details className="proof-raw">
-				<summary>Raw proof JSON (advanced)</summary>
-				<textarea aria-label="Raw verification proof JSON" className="recorder-capsule-text" readOnly value={JSON.stringify(proof, null, 2)} />
+		<div className="stack" style={{ "--gap": "var(--space-5)" }}>
+			<dl className="facts">
+				<Fact code label="Proof ID" value={details.proofId} />
+				<Fact code label="Fingerprint" value={details.fingerprint} />
+				<Fact code label="Fingerprint key ID" value={details.fingerprintKeyId} />
+				<Fact label="Schema version" value={details.schemaVersion === null ? null : String(details.schemaVersion)} />
+				<Fact code label="Algorithm" value={details.algorithm} />
+				<Fact code label="Canonicalization" value={details.canonicalization} />
+				<Fact label="Verified at" value={details.verifiedAt} />
+				<Fact label="Provenance sources" value={String(details.provenanceCount)} />
+				<Fact code label="Artifact fingerprint" value={artifact ? details.artifactFingerprint : null} />
+			</dl>
+			<p className="muted">Tracer computes the fingerprint over the proof content. This view never recomputes it.</p>
+			<details className="vproof__raw">
+				<summary>Show raw proof JSON</summary>
+				<CodeBlock copyText={JSON.stringify(proof, null, 2)} label="Raw verification proof JSON" maxHeight="360px">
+					{JSON.stringify(proof, null, 2)}
+				</CodeBlock>
 			</details>
 		</div>
 	);
 }
 
 export function VerificationProofDialog({ initialProof = null, onClose, onOpenHelp, onPromoteToReview }) {
-	const [tab, setTab] = useState("proof");
+	const [tab, setTab] = useState(initialProof ? "proof" : "import");
 	const [artifactText, setArtifactText] = useState("");
 	const [validatedArtifactText, setValidatedArtifactText] = useState("");
 	const [proof, setProof] = useState(initialProof);
@@ -269,13 +392,15 @@ export function VerificationProofDialog({ initialProof = null, onClose, onOpenHe
 	const [notice, setNotice] = useState("");
 	const [busy, setBusy] = useState("");
 	const requestToken = useRef(0);
-	const tabs = useRovingTabs();
 
-	// Abandon in-flight responses when the dialog unmounts so a late response can
-	// never write into an unmounted view.
-	useEffect(() => () => {
-		requestToken.current += 1;
-	}, []);
+	// Abandon in-flight responses on unmount so a late response never writes
+	// into an unmounted view.
+	useEffect(
+		() => () => {
+			requestToken.current += 1;
+		},
+		[],
+	);
 
 	const run = async (key, work) => {
 		const token = requestToken.current + 1;
@@ -295,14 +420,14 @@ export function VerificationProofDialog({ initialProof = null, onClose, onOpenHe
 		}
 	};
 
-	// A proof produced by Change Safety is already backend-minted. Re-check it
-	// through the existing Phase 47B verify route on open so this dialog renders
-	// the same report semantics as imported artifacts.
+	// A proof from change safety is already backend-minted. Check it through the
+	// verify route on open so it gets the same report as an imported artifact.
 	useEffect(() => {
 		if (!initialProof) return;
 		setProof(initialProof);
 		setArtifact(null);
 		setImportResult(null);
+		setReport(null);
 		setTab("proof");
 		const token = requestToken.current + 1;
 		requestToken.current = token;
@@ -321,8 +446,8 @@ export function VerificationProofDialog({ initialProof = null, onClose, onOpenHe
 			});
 	}, [initialProof]);
 
-	// Import never trusts the artifact. It parses it strictly, and the proof only
-	// becomes inspectable after the backend has decided its status.
+	// Import never trusts the artifact. The proof becomes inspectable only after
+	// the backend has decided its status.
 	const importArtifact = async () => {
 		const submittedArtifact = artifactText;
 		const result = await run("import", () => verificationProofApi.importProof(submittedArtifact));
@@ -333,8 +458,8 @@ export function VerificationProofDialog({ initialProof = null, onClose, onOpenHe
 		setArtifact(null);
 		setReport(result.report ?? null);
 		setTab("proof");
-		// The import response carries explicit "did nothing" flags; if the backend
-		// ever reports that it acted, the UI says so instead of assuming silence.
+		// The import response carries explicit "did nothing" flags. If the backend
+		// reports that it acted, say so instead of assuming silence.
 		if (result.executed || result.autoSend || result.autoSave || result.persisted || result.upgraded) {
 			setNotice("Tracer reported a side effect during import. Treat this artifact as untrusted.");
 		} else {
@@ -342,22 +467,15 @@ export function VerificationProofDialog({ initialProof = null, onClose, onOpenHe
 		}
 	};
 
-	// Verify re-checks the loaded proof against the current identity the caller
-	// holds. With no current identity the backend answers UNKNOWN, which the UI
-	// shows rather than dressing up as a pass.
+	// With no current identity the backend answers UNKNOWN, which the UI shows
+	// rather than dressing up as a pass.
 	const verifyLoaded = async () => {
 		if (!proof) return;
 		const result = await run("verify", () => verificationProofApi.verify({ proof }));
 		if (result) setReport(result);
 	};
 
-	const loadArtifactText = (text) => {
-		setArtifactText(text);
-		setError("");
-		setNotice("");
-	};
-
-	// Export is a deterministic backend artifact. The proof is not mutated here.
+	// Export is a deterministic backend artifact. The proof is not changed here.
 	const exportLoaded = async ({ download = true } = {}) => {
 		if (!proof) return null;
 		const result = await run(download ? "export" : "promote", () => verificationProofApi.exportProof({ proof }));
@@ -388,147 +506,152 @@ export function VerificationProofDialog({ initialProof = null, onClose, onOpenHe
 	const promotionOptions = useMemo(() => reviewPromotionOptions(proof), [proof]);
 	const canImport = artifactText.trim().length > 0 && looksLikeProofArtifact(artifactText);
 	const malformedImport = artifactText.trim().length > 0 && !looksLikeProofArtifact(artifactText);
+	const canPromote = Boolean(onPromoteToReview) && hasProof && promotionOptions.length > 0;
 
 	return (
-		<Modal className="verification-proof-modal" label="Verification Proof" onClose={onClose}>
-			<section className="form-dialog verification-proof-dialog">
-				<header className="recorder-header">
-					<div>
-						<p className="eyebrow">Verification proof</p>
-						<h2>Verification Proof</h2>
-						<p className="field-hint proof-headline-hint">
-							A keyed, tamper-evident record of what was verified. Tracer never upgrades a state — every state and status below is the backend's answer.
-						</p>
-					</div>
-					<div className="proof-header-actions">
-						{onOpenHelp && (
-							<button className="text-button" type="button" onClick={onOpenHelp}>
-								<MaterialIcon size={16}>info</MaterialIcon>
+		<Sheet label="Verification proof" onClose={onClose} size="lg">
+			<div className="vproof" data-testid="verification-proof">
+				<DialogHeader
+					actions={
+						onOpenHelp && (
+							<Button icon={CircleHelp} onClick={onOpenHelp} size="sm" variant="ghost">
 								How verification works
-							</button>
-						)}
-						<button aria-label="Close Verification Proof" className="icon-button" type="button" onClick={onClose}>
-							<MaterialIcon>close</MaterialIcon>
-						</button>
-					</div>
-				</header>
+							</Button>
+						)
+					}
+					description="A tamper-evident record of what Tracer verified. Every state here is the backend's answer."
+					icon={ShieldCheck}
+					title="Verification proof"
+				/>
+				<DialogBody flush>
+					<Tabs onChange={setTab} value={tab}>
+						<TabList className="vproof__tabs" label="Verification proof sections">
+							{PROOF_TABS.map((item) => (
+								<Tab disabled={!hasProof && item.id !== "import"} key={item.id} value={item.id}>
+									{item.label}
+								</Tab>
+							))}
+						</TabList>
 
-				<WorkflowProgression compact currentStep="proof" label="Verification workflow" workflow={VERIFICATION_WORKFLOW} />
-
-				<div
-					aria-label="Verification Proof sections"
-					className="code-formats"
-					onKeyDown={tabs.onKeyDown}
-					ref={tabs.listRef}
-					role="tablist"
-				>
-					{PROOF_TABS.map((item) => (
-						<button
-							aria-selected={tab === item.id}
-							className="code-format"
-							key={item.id}
-							role="tab"
-							tabIndex={tab === item.id ? 0 : -1}
-							type="button"
-							onClick={() => setTab(item.id)}
-						>
-							{item.label}
-						</button>
-					))}
-				</div>
-
-				{error && <p className="dialog-error" role="alert">{error}</p>}
-				{notice && <p className="field-hint proof-notice" role="status">{notice}</p>}
-
-				<div className="recorder-content" role="tabpanel">
-					{tab === "proof" && (
-						<ProofView
-							proof={proof}
-							report={report}
-							promotionOptions={promotionOptions}
-							onPromote={onPromoteToReview ? promoteToReview : null}
-							promoteBusy={busy === "promote"}
-						/>
-					)}
-					{tab === "evidence" && <EvidenceView proof={proof} />}
-					{tab === "integrity" && <IntegrityView artifact={artifact} proof={proof} />}
-					{tab === "import" && (
-						<div className="recorder-stack">
-							<section className="recorder-card">
-								<h3>Import Proof</h3>
-								<p className="field-hint">
-									An imported artifact is untrusted and inspection-only. Tracer never executes, sends, or saves anything from it, and never
-									upgrades its state.
-								</p>
-								<textarea
-									aria-label="Verification proof artifact JSON"
-									className="recorder-capsule-text"
-									placeholder="Paste a tracer.verification-proof-artifact file here, then select Verify."
-									value={artifactText}
-									onChange={(event) => loadArtifactText(event.target.value)}
-								/>
-								{malformedImport && <p className="field-hint proof-warning-text">This text is not shaped like a verification proof artifact. Verifying it will be refused, not repaired.</p>}
-								<div className="recorder-actions">
-									<button
-										className="primary-button"
-										disabled={!canImport || busy === "import"}
-										type="button"
-										onClick={importArtifact}
-									>
-										<MaterialIcon size={17}>check</MaterialIcon>
-										{busy === "import" ? "Verifying…" : "Verify"}
-									</button>
-									{hasProof && (
-										<button disabled={busy === "verify"} type="button" onClick={verifyLoaded}>
-											{busy === "verify" ? "Re-checking…" : "Re-check loaded proof"}
-										</button>
-									)}
+						<div className="vproof__messages">
+							{error && (
+								<div data-testid="surface-error">
+									<Notice tone="fail">{error}</Notice>
 								</div>
-							</section>
-							{hasProof && (
-								<section className="recorder-card">
-									<h3>Export Proof</h3>
-									<p className="field-hint">
-										Tracer produces the artifact on the server, deterministically, from the loaded proof. It exposes no request bodies or
-										secrets.
-									</p>
-									<div className="recorder-actions">
-										<button className="primary-button" disabled={busy === "export"} type="button" onClick={() => exportLoaded()}>
-											<MaterialIcon size={17}>download</MaterialIcon>
-											{busy === "export" ? "Exporting…" : "Export Proof"}
-										</button>
-									</div>
-								</section>
 							)}
-							{importResult && (
-								<section className="recorder-card">
-									<h3>Import result</h3>
-									<p className="field-hint">
-										{importResult.executed ? "Executed" : "Not executed"} · {importResult.autoSend ? "auto-send on" : "no auto-send"} ·{" "}
-										{importResult.autoSave ? "auto-save on" : "no auto-save"} · {importResult.persisted ? "persisted" : "not persisted"} ·{" "}
-										{importResult.upgraded ? "state upgraded" : "state unchanged"}
-									</p>
-								</section>
+							{notice && (
+								<p className="vproof__notice" data-testid="proof-notice" role="status">
+									{notice}
+								</p>
 							)}
 						</div>
-					)}
-					{!hasProof && tab !== "import" && (
-						<p className="kv-empty">
-							No proof is loaded. Open the Import &amp; Verify section to inspect an artifact.
-						</p>
-					)}
-				</div>
 
-				<footer>
-					<button className="primary-button" disabled={!hasProof || busy === "export"} type="button" onClick={exportLoaded}>
-						<MaterialIcon size={17}>download</MaterialIcon>
-						Export Proof
-					</button>
-					<button type="button" onClick={onClose}>
-						Close
-					</button>
-				</footer>
-			</section>
-		</Modal>
+						<TabPanel className="vproof__panel" value="proof">
+							<ProofView checking={busy === "verify"} proof={proof} report={report} />
+						</TabPanel>
+						<TabPanel className="vproof__panel" value="evidence">
+							<EvidenceView proof={proof} />
+						</TabPanel>
+						<TabPanel className="vproof__panel" value="integrity">
+							<IntegrityView artifact={artifact} proof={proof} />
+						</TabPanel>
+						<TabPanel className="vproof__panel" value="import">
+							<div className="stack" style={{ "--gap": "var(--space-5)" }}>
+								{!hasProof && (
+									<EmptyState icon={FileSearch} size="sm" title="No proof loaded">
+										Paste a verification proof artifact below to check it.
+									</EmptyState>
+								)}
+								<Field
+									error={
+										malformedImport
+											? "This text is not a verification proof artifact. Tracer will refuse it, not repair it."
+											: null
+									}
+									hint="An imported artifact is untrusted. Tracer never runs, sends or saves anything from it, and never upgrades its state."
+									label="Proof artifact"
+								>
+									<TextArea
+										code
+										onChange={(event) => {
+											setArtifactText(event.target.value);
+											setError("");
+											setNotice("");
+										}}
+										placeholder="Paste a tracer.verification-proof-artifact file"
+										rows={8}
+										spellCheck={false}
+										value={artifactText}
+									/>
+								</Field>
+								<div className="row row--wrap">
+									<Button disabled={!canImport} icon={ShieldCheck} onClick={importArtifact} pending={busy === "import"} variant="primary">
+										Verify artifact
+									</Button>
+								</div>
+								{importResult && (
+									<section className="stack" aria-labelledby="vproof-import-result">
+										<h3 className="section-title" id="vproof-import-result">
+											Import result
+										</h3>
+										<dl className="facts">
+											<dt>Executed</dt>
+											<dd>{importResult.executed ? "Yes" : "No"}</dd>
+											<dt>Sent automatically</dt>
+											<dd>{importResult.autoSend ? "Yes" : "No"}</dd>
+											<dt>Saved automatically</dt>
+											<dd>{importResult.autoSave ? "Yes" : "No"}</dd>
+											<dt>Stored</dt>
+											<dd>{importResult.persisted ? "Yes" : "No"}</dd>
+											<dt>State upgraded</dt>
+											<dd>{importResult.upgraded ? "Yes" : "No"}</dd>
+										</dl>
+									</section>
+								)}
+							</div>
+						</TabPanel>
+					</Tabs>
+				</DialogBody>
+				<DialogFooter
+					start={
+						busy === "promote" ? (
+							<span className="vproof__busy" role="status">
+								<Spinner size={14} />
+								Preparing review…
+							</span>
+						) : null
+					}
+				>
+					{canPromote && (
+						<Menu
+							items={promotionOptions.map((option) => ({
+								label: option.label,
+								hint: option.title,
+								disabled: Boolean(busy),
+								onSelect: () => promoteToReview(option),
+							}))}
+							label="Promote to review"
+							variant="secondary"
+						>
+							Promote to review
+						</Menu>
+					)}
+					{hasProof && (
+						<Button disabled={Boolean(busy) && busy !== "verify"} icon={RefreshCw} onClick={verifyLoaded} pending={busy === "verify"}>
+							Re-verify proof
+						</Button>
+					)}
+					<Button
+						disabled={!hasProof || (Boolean(busy) && busy !== "export")}
+						icon={Download}
+						onClick={() => exportLoaded()}
+						pending={busy === "export"}
+						variant="primary"
+					>
+						Export proof
+					</Button>
+				</DialogFooter>
+			</div>
+		</Sheet>
 	);
 }

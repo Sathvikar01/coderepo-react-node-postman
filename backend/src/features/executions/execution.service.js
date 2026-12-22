@@ -2,20 +2,26 @@ import { randomUUID } from "node:crypto";
 import { AppError } from "../../shared/errors/app-error.js";
 import { getConfig } from "../../shared/config/index.js";
 import { LIMITS } from "../../shared/utils/limits.js";
+import { bodyFiles, credentialFields, mapCredentials } from "../../shared/utils/request-model.js";
 import { collectionRepository } from "../collections/collection.repository.js";
 import { cookieService } from "../cookies/cookie.service.js";
 import { environmentRepository } from "../environments/environment.repository.js";
 import { environmentService } from "../environments/environment.service.js";
+import { fileService } from "../files/file.service.js";
 import { historyService } from "../history/history.service.js";
 import { fingerprintKeyId, fingerprintOf } from "../history/fingerprint.js";
 import { localRuntimeService } from "../local-runtime/local-runtime.service.js";
+import { oauth2Service } from "../oauth/oauth2.service.js";
 import { composeScriptResults, mergePostResponseResults, scriptService } from "../scripts/script-runner.js";
 import { buildExecutionReceipt } from "../execution-intelligence/execution-receipt.js";
+import { globalsService } from "../variables/globals.service.js";
+import { copySession, sessionVariables, withSessionValues } from "../variables/session-variables.js";
 import { operationRegistry } from "./active-registry.js";
+import { digestAuthorization, selectDigestChallenge } from "./digest-auth.js";
 import { performRequest } from "./http-transport.js";
 import { captureBody } from "./response-capture.js";
-import { buildResponseResult, truncateBodyForHistory } from "./response-normalizer.js";
-import { compileRequest, redactUrl } from "./request-compiler.js";
+import { buildResponseResult, redactText, truncateBodyForHistory } from "./response-normalizer.js";
+import { compileRequest, redactUrl, resolveAuth, resolveAuthTemplates } from "./request-compiler.js";
 import { createTargetPolicy } from "./target-policy.js";
 
 export const INSTANCE_ID = randomUUID();
@@ -36,24 +42,12 @@ function findRequest(collection, requestId) {
 const REQUIRED_INPUT = "[REQUIRED_INPUT]";
 const VARIABLE_REFERENCE = /\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}/;
 
+// A literal credential never reaches storage; only variable references do. An empty
+// optional field stays empty.
 function sanitizeAuthForHistory(auth) {
-	if (!auth || auth.mode === "none" || auth.mode === "inherit") return auth ?? { mode: "none" };
-	if (auth.mode === "bearer")
-		return { mode: "bearer", tokenTemplate: VARIABLE_REFERENCE.test(auth.tokenTemplate ?? "") ? auth.tokenTemplate : REQUIRED_INPUT };
-	if (auth.mode === "basic")
-		return {
-			mode: "basic",
-			usernameTemplate: VARIABLE_REFERENCE.test(auth.usernameTemplate ?? "") ? auth.usernameTemplate : REQUIRED_INPUT,
-			passwordTemplate: VARIABLE_REFERENCE.test(auth.passwordTemplate ?? "") ? auth.passwordTemplate : REQUIRED_INPUT,
-		};
-	if (auth.mode === "apiKey")
-		return {
-			mode: "apiKey",
-			key: auth.key,
-			valueTemplate: VARIABLE_REFERENCE.test(auth.valueTemplate ?? "") ? auth.valueTemplate : REQUIRED_INPUT,
-			in: auth.in,
-		};
-	return { mode: "none" };
+	return mapCredentials(auth, (value, field) =>
+		VARIABLE_REFERENCE.test(value) || (value === "" && auth.mode === "oauth2" && !credentialFields(auth).includes(field)) ? value : REQUIRED_INPUT,
+	);
 }
 
 function sanitizeRequestForHistory(request) {
@@ -99,7 +93,12 @@ function raceBudget(promise, { deadlineAt, signal }) {
 		return null;
 	};
 	const immediate = start();
-	if (immediate) return Promise.resolve(immediate);
+	if (immediate) {
+		// Nobody waits for this work now. A later failure must not become an
+		// unhandled rejection, because that would stop the server.
+		promise.catch(() => {});
+		return Promise.resolve(immediate);
+	}
 	return new Promise((resolve) => {
 		let done = false;
 		const cleanup = () => {
@@ -132,6 +131,10 @@ export function createExecutionService({
 	collections = collectionRepository,
 	environments = environmentRepository,
 	environmentSecrets = environmentService,
+	files = fileService,
+	globals = globalsService,
+	oauth = oauth2Service,
+	sessions = sessionVariables,
 } = {}) {
 	const targetPolicy = policy ?? createTargetPolicy();
 
@@ -204,6 +207,38 @@ export function createExecutionService({
 		};
 	}
 
+	// Reads the server-side values of the secret references in these scopes. A later
+	// scope wins, as in the compiler.
+	function readSecrets(profileId, scopes) {
+		const secrets = new Map();
+		for (const variable of scopes.flatMap((scope) => scope?.variables ?? [])) {
+			if (variable.enabled === false || variable.kind !== "secretRef" || !variable.alias) continue;
+			const secret = environmentSecrets.resolveSecretAlias(profileId, variable.alias);
+			if (secret) secrets.set(variable.key, secret);
+		}
+		return secrets;
+	}
+
+	// The auth definition of a request with every variable resolved, for the OAuth
+	// sign-in flow. The result holds secrets and stays on the server.
+	async function resolveRequestAuth(profileId, { request, context = {}, authOverride }, workspaceId = null) {
+		const resolved = await resolveRequestContext(profileId, context, request, workspaceId);
+		const { environment } = await resolveEnvironment(profileId, context.environmentId, undefined, workspaceId);
+		const session = sessions.session({
+			profileId,
+			workspaceId,
+			environmentId: context.environmentId ?? null,
+			collectionId: context.collectionId ?? null,
+		});
+		const scopes = {
+			globals: withSessionValues(await globals.forExecution(workspaceId), session.read("globals")),
+			collection: withSessionValues(resolved.collection, session.read("collection")),
+			environment: withSessionValues(environment, session.read("environment")),
+		};
+		const { auth } = resolveAuth({ request: resolved.request, collection: resolved.collection, authOverride });
+		return resolveAuthTemplates({ auth, ...scopes, secrets: readSecrets(profileId, [scopes.globals, scopes.collection, scopes.environment]) });
+	}
+
 	async function send(profileId, input, internal = {}) {
 		if (internal.rateLimit !== false) registry.rateLimit(profileId, "send");
 		const { executionId, tabId, draftVersion, request, context = {}, authOverride } = input;
@@ -235,13 +270,41 @@ export function createExecutionService({
 			internal.workspaceId ?? null,
 		);
 
+		// Session values are the values this person's scripts saved with
+		// pm.environment.set. A run has its own copy. Every other internal send (repro,
+		// rehearsal, contracts) starts without them, so its result does not depend on them.
+		const session =
+			internal.runScope?.session ??
+			(internal.interactive
+				? sessions.session({
+						profileId,
+						workspaceId: internal.workspaceId ?? null,
+						environmentId: context.environmentId ?? null,
+						collectionId: context.collectionId ?? null,
+					})
+				: copySession(null));
+		const storedGlobals = await globals.forExecution(internal.workspaceId ?? null);
+		const currentScopes = () => ({
+			globals: withSessionValues(storedGlobals, session.read("globals")),
+			collection: withSessionValues(resolved.collection, session.read("collection")),
+			environment: withSessionValues(environment.environment, session.read("environment")),
+		});
+		const saveSessionWrites = (writes, warnings) => {
+			for (const { scope, key, value } of writes ?? []) {
+				if (!session.write(scope, key, value))
+					warnings.push({ code: "SCRIPT_SESSION_FULL", message: `The value "${key}" was not kept: a scope holds at most 100 session values.` });
+			}
+		};
+
 		const preScript = scriptService.runPreRequest({
 			request: effectiveRequest,
-			collection: resolved.collection,
-			environment: environment.environment,
+			...currentScopes(),
 			variables: runWrites,
 			initialVariables: runInitial,
+			info: internal.runScope?.info ?? null,
 		});
+		saveSessionWrites(preScript.scoped, preScript.warnings);
+		const scopes = currentScopes();
 		const workingRequest = preScript.request;
 		const requestOverlay = new Map(runWrites);
 		for (const [key, value] of preScript.variables) requestOverlay.set(key, value);
@@ -417,38 +480,37 @@ export function createExecutionService({
 		const semanticFailure = (code, message, details) =>
 			preDispatchFailure("validation_error", code, message, details);
 
-		const secretValues = [];
-		const secrets = new Map();
-		for (const variable of resolved.collection?.variables ?? []) {
-			if (variable.enabled !== false && variable.kind === "secretRef" && variable.alias) {
-				const secret = environmentSecrets.resolveSecretAlias(profileId, variable.alias);
-				if (secret) {
-					secrets.set(variable.key, secret);
-					secretValues.push(secret);
-				}
-			}
-		}
-		for (const variable of environment.environment?.variables ?? []) {
-			if (variable.enabled !== false && variable.kind === "secretRef" && variable.alias) {
-				const secret = environmentSecrets.resolveSecretAlias(profileId, variable.alias);
-				if (secret) {
-					secrets.set(variable.key, secret);
-					secretValues.push(secret);
-				}
-			}
-		}
+		const secrets = readSecrets(profileId, [scopes.globals, scopes.collection, scopes.environment]);
+		const secretValues = [...secrets.values()];
 
 		let compiled;
 		try {
-			compiled = compileRequest({
+			const { auth } = resolveAuth({ request: workingRequest, collection: resolved.collection, authOverride });
+			const compileInput = {
 				request: workingRequest,
-				collection: resolved.collection,
-				environment: environment.environment,
+				...scopes,
 				authOverride,
 				secrets,
 				variableOverlay: requestOverlay,
 				variableBase: runInitial,
-			});
+				files: await files.forBody(internal.workspaceId ?? null, workingRequest.body),
+			};
+			let accessToken = null;
+			if (auth.mode === "oauth2") {
+				// Compile once without a token: an invalid request must not start a token request.
+				compileRequest(compileInput);
+				const owner = { profileId, workspaceId: internal.workspaceId ?? null };
+				const token = await raceBudget(
+					oauth.accessToken(owner, resolveAuthTemplates({ auth, ...compileInput })),
+					{ deadlineAt, signal: controller.signal },
+				);
+				if (token.state === "timeout")
+					return preDispatchFailure("timeout", "TIMEOUT", "The OAuth token request used the whole time budget of this execution.");
+				if (token.state === "cancelled") return preDispatchFailure("cancelled", "CANCELLED", "This execution was cancelled before dispatch.");
+				if (token.state === "error") throw token.error;
+				accessToken = token.value;
+			}
+			compiled = compileRequest({ ...compileInput, accessToken });
 			compiled.redaction.values.push(...secretValues);
 		} catch (error) {
 			return semanticFailure(error.code ?? "VALIDATION_ERROR", error.message, error.details);
@@ -499,12 +561,12 @@ export function createExecutionService({
 		compiled.redaction.values.push(...(cookieApplication.secretValues ?? []));
 
 		let dispatchStarted = false;
-		const result = await transport({
+		const dispatch = (headers) => transport({
 			target,
 			method: compiled.method,
-			headers: compiled.headers,
+			headers,
 			body: compiled.body,
-			timeoutMs: remainingBeforeDispatch,
+			timeoutMs: Math.max(1, deadlineAt - Date.now()),
 			signal: controller.signal,
 			limits: {
 				captureBytes: LIMITS.captureBytes,
@@ -516,6 +578,30 @@ export function createExecutionService({
 				dispatchStarted = true;
 			},
 		});
+		let result = await dispatch(compiled.headers);
+		if (compiled.digest && result.ok && result.state.status === 401) {
+			// Digest needs the server's challenge first. The answer goes to the same
+			// validated address, inside the same time budget.
+			const challenge = selectDigestChallenge(result.state.headers);
+			if (challenge) {
+				const authorization = digestAuthorization({
+					challenge,
+					...compiled.digest,
+					method: compiled.method,
+					uri: target.pathAndQuery || "/",
+					body: compiled.body,
+				});
+				compiled.headers = [...compiled.headers, { name: "Authorization", value: authorization }];
+				// The hash alone is enough to guess the password offline, so an echoed copy is hidden too.
+				compiled.redaction.values.push(authorization, authorization.match(/response="([0-9a-f]+)"/)[1]);
+				result = await dispatch(compiled.headers);
+			} else {
+				compiled.warnings.push({
+					code: "DIGEST_CHALLENGE_MISSING",
+					message: "The server answered 401 but did not offer a Digest method that Tracer supports (MD5, SHA-256 or SHA-512/256).",
+				});
+			}
+		}
 
 		const effectCertainty = dispatchStarted ? "may_have_reached_target" : "not_dispatched";
 		// Redirects are never followed automatically, so Set-Cookie on a 3xx response
@@ -557,13 +643,14 @@ export function createExecutionService({
 			? scriptService.runPostResponse({
 					request: workingRequest,
 					response,
-					collection: resolved.collection,
-					environment: environment.environment,
+					...scopes,
 					variables: requestOverlay,
 					initialVariables: runInitial,
+					info: internal.runScope?.info ?? null,
 				})
 			: scriptService.skippedPostResponse(workingRequest);
 		postWrites = postScript.variables ?? new Map();
+		saveSessionWrites(postScript.scoped, postScript.warnings);
 		if (postScript.phase || postScript.tests.length) {
 			scriptResults = mergePostResponseResults(scriptResults, postScript.phase, postScript.tests);
 		}
@@ -572,7 +659,8 @@ export function createExecutionService({
 		const finishedAt = new Date();
 		const warnings = [
 			...(compiled.warnings ?? []),
-			...(localAccess
+			// The seeded demo target is a built-in exemption, not Local Runtime access.
+			...(localAccess && target.demo !== true
 				? [
 						{
 							code: "LOCAL_RUNTIME",
@@ -607,7 +695,7 @@ export function createExecutionService({
 			"snapshot.executedUrl": executedUrl,
 			...(localAccess ? { "snapshot.localAccess": true } : {}),
 			"snapshot.effectiveAuth": compiled.authSource === "override" ? null : sanitizeAuthForHistory(compiled.authTemplate),
-			"snapshot.requestHeaders": compiled.headers.map((header) => header.name),
+			"snapshot.requestHeaders": compiled.headers.map((header) => redactText(header.name, compiled.redaction.values)),
 			"snapshot.scriptResults": scriptResults,
 			compileTrace: compiled.trace,
 			warnings,
@@ -639,6 +727,7 @@ export function createExecutionService({
 
 	return {
 		send,
+		resolveRequestAuth,
 		async status(profileId, executionId) {
 			registry.rateLimit(profileId, "status");
 			if (registry.isActive(profileId, executionId)) return { executionId, status: "running", effectCertainty: "may_have_reached_target" };

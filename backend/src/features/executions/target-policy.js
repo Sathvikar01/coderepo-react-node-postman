@@ -100,6 +100,7 @@ export function createTargetPolicy({ resolver = dnsResolver } = {}) {
 					isIpLiteral: true,
 					policyVersion: POLICY_VERSION,
 					local: true,
+					demo: true,
 				};
 			}
 

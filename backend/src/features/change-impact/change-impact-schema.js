@@ -57,13 +57,40 @@ const authSchema = z.discriminatedUnion("mode", [
 	z.object({ mode: z.literal("bearer"), tokenTemplate: z.string() }),
 	z.object({ mode: z.literal("basic"), usernameTemplate: z.string(), passwordTemplate: z.string() }),
 	z.object({ mode: z.literal("apiKey"), key: z.string(), valueTemplate: z.string(), in: z.enum(["header", "query"]) }),
+	z.object({ mode: z.literal("digest"), usernameTemplate: z.string(), passwordTemplate: z.string() }),
+	z.object({
+		mode: z.literal("oauth2"),
+		grant: z.string(),
+		authorizationUrlTemplate: z.string().optional(),
+		tokenUrlTemplate: z.string(),
+		clientIdTemplate: z.string(),
+		clientSecretTemplate: z.string().optional(),
+		usernameTemplate: z.string().optional(),
+		passwordTemplate: z.string().optional(),
+		scopeTemplate: z.string().optional(),
+		clientAuth: z.string().optional(),
+	}),
 ]);
+
+const fileSchema = z.object({
+	fileId: z.string().optional(),
+	name: z.string(),
+	contentType: z.string().optional(),
+	size: z.number().optional(),
+	sha256: z.string().optional(),
+});
 
 const bodySchema = z.discriminatedUnion("mode", [
 	z.object({ mode: z.literal("none") }),
 	z.object({ mode: z.literal("json"), text: z.string() }),
 	z.object({ mode: z.literal("text"), text: z.string(), contentType: z.string().optional() }),
 	z.object({ mode: z.literal("urlencoded"), rows: z.array(rowSchema) }),
+	z.object({
+		mode: z.literal("formdata"),
+		rows: z.array(rowSchema.extend({ type: z.enum(["text", "file"]).optional(), file: fileSchema.nullable().optional() })),
+	}),
+	z.object({ mode: z.literal("binary"), file: fileSchema.nullable().optional() }),
+	z.object({ mode: z.literal("graphql"), query: z.string(), variables: z.string().optional(), operationName: z.string().optional() }),
 ]);
 
 const scriptsSchema = z.object({
@@ -87,6 +114,7 @@ const requestSchema = z
 		method: z.string().optional(),
 		urlTemplate: z.string(),
 		query: z.array(rowSchema).optional(),
+		pathVariables: z.array(rowSchema).optional(),
 		headers: z.array(rowSchema).optional(),
 		body: bodySchema.optional(),
 		auth: authSchema.optional(),

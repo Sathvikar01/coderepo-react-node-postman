@@ -2,13 +2,19 @@
 <html lang="en">
 	<head>
 		<script>
-			document.documentElement.dataset.theme = localStorage.getItem("tracer-theme") === "light" || localStorage.getItem("request-desk-theme") === "light" ? "light" : "dark";
+			(function () {
+				var stored = localStorage.getItem("tracer-theme") || localStorage.getItem("request-desk-theme");
+				var theme = stored === "light" || stored === "dark" ? stored : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+				document.documentElement.dataset.theme = theme;
+			})();
 		</script>
 		<meta charset="UTF-8" />
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<meta name="theme-color" content="#0D1117" media="(prefers-color-scheme: dark)" />
-		<meta name="theme-color" content="#F5F7F4" media="(prefers-color-scheme: light)" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+		<meta name="description" content="Tracer is an HTTP workspace that records every request as evidence and checks whether a change is safe." />
+		<meta name="theme-color" content="#0b111b" media="(prefers-color-scheme: dark)" />
+		<meta name="theme-color" content="#edf0f4" media="(prefers-color-scheme: light)" />
 		<title>Tracer</title>
 		<style>
 			html,
@@ -16,48 +22,35 @@
 			#root {
 				width: 100%;
 				min-width: 320px;
-				min-height: 100%;
+				height: 100%;
 				margin: 0;
 			}
 			body {
-				background: #0d1117;
+				background: #edf0f4;
 			}
-			html[data-theme="light"] body {
-				background: #f5f7f4;
+			html[data-theme="dark"] body {
+				background: #0b111b;
 			}
-			.initial-boot {
-				display: grid;
+			.boot-static {
 				position: fixed;
 				inset: 0;
-				place-content: center;
-				gap: 20px;
-				background: #0d1117;
-				color: #f5f7f4;
-				font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+				display: grid;
+				place-items: center;
+				color: #13213a;
 			}
-			html[data-theme="light"] .initial-boot {
-				background: #f5f7f4;
-				color: #10161d;
-			}
-			.initial-boot-brand {
-				display: flex;
-				align-items: center;
-				gap: 12px;
-				font-size: 22px;
-				letter-spacing: 0.2px;
+			html[data-theme="dark"] .boot-static {
+				color: #e4eaf4;
 			}
 		</style>
 	</head>
 	<body>
 		<div id="root">
-			<main class="initial-boot" role="status" aria-label="Opening Tracer">
-				<div class="initial-boot-brand">
-					<svg aria-hidden="true" width="34" height="34" viewBox="0 0 32 32">
-						<path d="M3 20h6.5l4-11 6.5 18 4-11H29" fill="none" stroke="#63F5B5" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.2" />
-						<circle cx="29" cy="16" fill="#63F5B5" r="2.6" />
-					</svg>
-					<strong>Tracer</strong>
-				</div>
+			<main class="boot-static" role="status" aria-label="Opening Tracer">
+				<svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+					<path d="M7 5v7a5 5 0 0 0 5 5h5" />
+					<circle cx="7" cy="5" r="2" fill="currentColor" stroke="none" />
+					<circle cx="17.5" cy="17" r="2.5" />
+				</svg>
 			</main>
 		</div>
 		<script type="module" src="/src/main.jsx"></script>

@@ -76,7 +76,7 @@ describe("target policy", () => {
 
 	test("allows only the canonical demo target on loopback", async () => {
 		const target = await policy.validate("http://127.0.0.1:8000/demo/v1/local/orders", { allowLocalDemo: true });
-		expect(target).toMatchObject({ local: true, port: 8000, originalHostname: "127.0.0.1" });
+		expect(target).toMatchObject({ local: true, demo: true, port: 8000, originalHostname: "127.0.0.1" });
 		await expect(policy.validate("http://127.0.0.1:8000/api/v1/collections", { allowLocalDemo: true })).rejects.toMatchObject({
 			code: "TARGET_BLOCKED",
 		});

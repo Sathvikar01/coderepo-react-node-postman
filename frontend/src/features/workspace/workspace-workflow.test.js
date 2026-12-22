@@ -54,6 +54,14 @@ describe("workspace keyboard shortcuts", () => {
 		expect(workspaceShortcutIntent({ key: "s" })).toBeNull();
 	});
 
+	test("Alt+N and Alt+W open and close tabs by physical key, and AltGr combinations stay free", () => {
+		expect(workspaceShortcutIntent({ key: "n", code: "KeyN", altKey: true })).toBe("new-tab");
+		expect(workspaceShortcutIntent({ key: "˜", code: "KeyN", altKey: true })).toBe("new-tab");
+		expect(workspaceShortcutIntent({ key: "w", code: "KeyW", altKey: true })).toBe("close-tab");
+		expect(workspaceShortcutIntent({ key: "n", code: "KeyN", altKey: true, ctrlKey: true })).toBeNull();
+		expect(workspaceShortcutIntent({ key: "n", code: "KeyN", altKey: true }, { dialogOpen: true })).toBeNull();
+	});
+
 	test("shortcuts stay inert while any modal on the dialog stack is open", () => {
 		// Audit regression: Ctrl+S saved the request behind the open "New example"
 		// dialog because that dialog was not in App's explicit open-dialog flags.

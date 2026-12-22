@@ -1,0 +1,173 @@
+/* history: navigator history panel */
+
+.history__filters {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	width: 100%;
+}
+
+.history__filters > .select {
+	flex: 1 1 110px;
+	min-width: 0;
+}
+
+.history__compare {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	margin: 0 var(--space-3) var(--space-2);
+	padding: var(--space-2) var(--space-1) var(--space-2) var(--space-3);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-control);
+	background: var(--signal-soft);
+	color: var(--ink);
+	font-size: var(--text-sm);
+}
+
+.history__compare-icon {
+	flex-shrink: 0;
+	margin-top: 3px;
+	color: var(--signal-ink);
+}
+
+.history__compare-text {
+	display: grid;
+	flex: 1;
+	gap: 2px;
+	min-width: 0;
+}
+
+.history__compare-title {
+	font-weight: var(--weight-semibold);
+}
+
+.history__compare-hint {
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+	overflow-wrap: anywhere;
+}
+
+.history__day-title {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	padding: var(--space-2) var(--space-2) var(--space-1);
+	background: var(--sheet);
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+	font-weight: var(--weight-medium);
+}
+
+.history__list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.history__main {
+	padding: var(--space-1) 0;
+}
+
+.history__method {
+	flex-shrink: 0;
+	width: 36px;
+	min-width: 0;
+	/* On the line of the title, not between the two lines. */
+	align-self: flex-start;
+	margin-top: 2px;
+	font-size: 11px;
+	letter-spacing: 0;
+}
+
+/* Title with status, path with time: each line shares its own space. */
+.history__line {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.history__text {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+}
+
+.history__title {
+	display: block;
+}
+
+.history__path {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--ink-soft);
+	font-family: var(--font-code);
+	font-size: var(--text-xs);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Host before the path ("host/path"), muted, so two hosts with the same path differ. */
+.history__host {
+	color: var(--ink-faint);
+}
+
+.history__status-line {
+	display: flex;
+	gap: var(--space-1);
+	align-items: baseline;
+	flex-shrink: 0;
+	justify-content: flex-end;
+	max-width: 50%;
+	min-width: 0;
+	font-size: var(--text-xs);
+}
+
+.history__status {
+	flex-shrink: 0;
+	font-weight: var(--weight-semibold);
+	white-space: nowrap;
+}
+
+/* Outcome word shrinks first and truncates; the status code stays whole. */
+.history__outcome {
+	flex-shrink: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.history__status--ok {
+	color: var(--ok);
+}
+
+.history__status--info {
+	color: var(--signal-ink);
+}
+
+.history__status--warn {
+	color: var(--warn);
+}
+
+.history__status--fail {
+	color: var(--fail);
+}
+
+.history__status--neutral {
+	color: var(--ink-soft);
+}
+
+.history__time {
+	flex-shrink: 0;
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+	white-space: nowrap;
+}
+
+.history__more {
+	width: 100%;
+	margin-top: var(--space-2);
+}

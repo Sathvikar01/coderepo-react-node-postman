@@ -88,7 +88,7 @@ export async function importReproCapsule(request, response, next) {
 export async function startMinimization(request, response, next) {
 	try {
 		const input = parseMinimizationInput(request.body);
-		response.status(202).json({ data: await minimizationService.start(request.profileId, input) });
+		response.status(202).json({ data: await minimizationService.start(request.profileId, input, { workspaceId: request.workspaceId }) });
 	} catch (error) {
 		next(error);
 	}
@@ -119,7 +119,7 @@ export async function cancelMinimization(request, response, next) {
 export async function startInvestigation(request, response, next) {
 	try {
 		const input = parseInvestigationInput(request.body);
-		response.status(202).json({ data: await investigationService.start(request.profileId, input) });
+		response.status(202).json({ data: await investigationService.start(request.profileId, input, { workspaceId: request.workspaceId }) });
 	} catch (error) {
 		next(error);
 	}

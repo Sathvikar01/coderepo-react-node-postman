@@ -1000,3 +1000,37 @@ describe("collection runner atomic admission (#77)", () => {
 		});
 	});
 });
+
+describe("collection runner data files", () => {
+	const dataFixture = () => {
+		const fixture = buildFixture();
+		fixture.requests = [
+			request({
+				id: fixture.requests[0].id,
+				name: "Row",
+				urlTemplate: "{{base_url}}/row/{{city}}",
+				scripts: { preRequest: "", test: 'pm.test("row", () => pm.expect(pm.iterationData.get("city")).to.equal(pm.variables.get("city"))); pm.environment.set("seen", "yes");' },
+			}),
+		];
+		return fixture;
+	};
+	const run = async (harness, overrides) => {
+		const started = await harness.runners.start(PROFILE_A, startInput({ selection: { mode: "collection" }, ...overrides }));
+		return harness.runners.wait(PROFILE_A, started.runId);
+	};
+
+	test("each row is one iteration, and a data value wins over the environment", async () => {
+		const harness = makeHarness({ collection: dataFixture() });
+		const result = await run(harness, { iterations: 3, data: [{ city: "Pune" }, { city: "Oslo" }] });
+		expect(harness.transportCalls.map((call) => call.target.pathAndQuery)).toEqual(["/local/row/Pune", "/local/row/Oslo"]);
+		expect(result.status).toBe("completed");
+		expect(result.options.dataRows).toBe(2);
+		expect(JSON.stringify(result)).not.toContain("Oslo\"}");
+	});
+
+	test("a run without data is as before", async () => {
+		const harness = makeHarness();
+		const result = await run(harness, { stopOnFailure: false });
+		expect(result.options.dataRows).toBe(0);
+	});
+});
